@@ -148,6 +148,60 @@
     @media (max-width: 992px) {
         .summary-grid { grid-template-columns: repeat(2, 1fr); }
     }
+    @media print {
+        @page {
+            size: A4 landscape;
+            margin: 10mm;
+        }
+        nav,
+        .no-print {
+            display: none !important;
+        }
+        body {
+            background: #fff !important;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+        }
+        .container {
+            max-width: none !important;
+            width: 100% !important;
+            margin: 0 !important;
+            padding: 0 !important;
+        }
+        .work-sheet {
+            border: 0;
+            padding: 0;
+        }
+        .work-sheet h1 {
+            font-size: 14pt;
+        }
+        .work-sheet h2 {
+            margin-top: 0.6rem;
+        }
+        .summary-grid {
+            grid-template-columns: repeat(4, 1fr) !important;
+        }
+        .sheet-table {
+            font-size: 8.5pt;
+        }
+        .sheet-table th,
+        .sheet-table td {
+            padding: 0.15rem 0.25rem;
+        }
+        .sheet-table tr {
+            break-inside: avoid;
+        }
+        .sheet-table .tip-cell {
+            border: 0 !important;
+            outline: none !important;
+            box-shadow: none !important;
+            background: transparent !important;
+            color: #111 !important;
+            padding: 0;
+            appearance: none;
+            -webkit-appearance: none;
+        }
+    }
 </style>
 {% endblock %}
 
@@ -159,11 +213,12 @@
             <label>Week</label>
             {{ week_start.strftime('%B %d') }} – {{ week_end.strftime('%B %d, %Y') }}
         </div>
-        <div class="d-flex flex-wrap gap-2">
+        <div class="d-flex flex-wrap gap-2 no-print">
             <a href="{{ url_for('cashup.tips_sheet', week_start=prev_week.isoformat()) }}" class="btn btn-sm btn-outline-dark">Previous Week</a>
             <a href="{{ url_for('cashup.tips_sheet', week_start=next_week.isoformat()) }}" class="btn btn-sm btn-outline-dark">Next Week</a>
             <a href="{{ url_for('cashup.tips_totals', view='month', month=week_start.strftime('%Y-%m')) }}" class="btn btn-sm btn-outline-dark">Monthly totals</a>
             <a href="{{ url_for('cashup.tips_totals', view='custom', start=week_start.isoformat(), end=week_end.isoformat()) }}" class="btn btn-sm btn-outline-dark">Custom dates</a>
+            <button type="button" class="btn btn-sm btn-dark" id="printTipsBtn">Print</button>
         </div>
     </div>
 
@@ -182,15 +237,15 @@
             <div class="sheet-value" id="weekSummaryTips">{{ week_total_tips|money }}</div>
         </div>
         <div class="summary-item">
-            <div class="label">CC Levy (3%)</div>
+            <div class="label">CC Levy (5%)</div>
             <div class="sheet-value" id="weekSummaryLevy">{{ week_total_levy|money }}</div>
         </div>
     </div>
 
     <h2>Waiter Tips</h2>
-    <p class="sheet-meta" style="margin-top: -0.35rem;">Type a tip, or a sum such as =500+100. It is saved when you leave the cell or press Enter. Total tips is that person's week minus a 3% card levy.</p>
+    <p class="sheet-meta no-print" style="margin-top: -0.35rem;">Type a tip, or a sum such as =500+100. It is saved when you leave the cell or press Enter. Total tips is that person's week minus a 5% card levy.</p>
     {% if addable %}
-    <div class="add-person">
+    <div class="add-person no-print">
         <label for="addPerson">Add a person</label>
         <select id="addPerson" class="form-select form-select-sm">
             <option value="">Choose someone...</option>
@@ -201,7 +256,7 @@
         <span id="tipSaveStatus" class="text-muted"></span>
     </div>
     {% else %}
-    <p id="tipSaveStatus" class="text-muted"></p>
+    <p id="tipSaveStatus" class="text-muted no-print"></p>
     {% endif %}
     <div class="table-responsive">
         <table class="sheet-table" id="tipsTable">
@@ -256,7 +311,7 @@
         </table>
     </div>
 
-    <div class="sheet-actions">
+    <div class="sheet-actions no-print">
         <a href="{{ url_for('cashup.new_cashup') }}" class="btn btn-outline-dark">Back to Cash-Up</a>
     </div>
 </div>
@@ -326,7 +381,7 @@ function focusNextTip(input) {
 }
 
 function levySplit(gross) {
-    const levy = Math.round(gross * 0.03 * 100) / 100;
+    const levy = Math.round(gross * 0.05 * 100) / 100;
     const net = Math.round((gross - levy) * 100) / 100;
     return { net, levy };
 }
@@ -426,6 +481,14 @@ function bindTipInput(input) {
 }
 
 document.querySelectorAll('.tip-cell').forEach(bindTipInput);
+
+document.getElementById('printTipsBtn').addEventListener('click', function () {
+    document.querySelectorAll('.tip-cell').forEach((input) => {
+        if (isTipFormula(input.value)) commitTipInput(input);
+    });
+    refreshTipTotals();
+    window.print();
+});
 
 const addPerson = document.getElementById('addPerson');
 if (addPerson) {

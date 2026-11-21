@@ -120,6 +120,40 @@
     @media (max-width: 992px) {
         .summary-grid { grid-template-columns: repeat(2, 1fr); }
     }
+    @media print {
+        @page {
+            size: A4 portrait;
+            margin: 12mm;
+        }
+        nav,
+        .no-print {
+            display: none !important;
+        }
+        body {
+            background: #fff !important;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+        }
+        .container {
+            max-width: none !important;
+            width: 100% !important;
+            margin: 0 !important;
+            padding: 0 !important;
+        }
+        .work-sheet {
+            border: 0;
+            padding: 0;
+        }
+        .work-sheet h1 {
+            font-size: 14pt;
+        }
+        .summary-grid {
+            grid-template-columns: repeat(4, 1fr) !important;
+        }
+        .sheet-table tr {
+            break-inside: avoid;
+        }
+    }
 </style>
 {% endblock %}
 
@@ -134,14 +168,14 @@
             {{ start.strftime('%d %b %Y') }} – {{ end.strftime('%d %b %Y') }}
             {% endif %}
         </div>
-        <div class="d-flex flex-wrap gap-2">
+        <div class="d-flex flex-wrap gap-2 no-print">
             <a href="{{ url_for('cashup.tips_totals', view='month', month=month_value) }}" class="btn btn-sm {% if view == 'month' %}btn-dark{% else %}btn-outline-dark{% endif %}">Month</a>
             <a href="{{ url_for('cashup.tips_totals', view='custom', start=start.isoformat(), end=end.isoformat()) }}" class="btn btn-sm {% if view == 'custom' %}btn-dark{% else %}btn-outline-dark{% endif %}">Custom dates</a>
         </div>
     </div>
 
     {% if view == 'month' %}
-    <form class="period-form" method="get" action="{{ url_for('cashup.tips_totals') }}">
+    <form class="period-form no-print" method="get" action="{{ url_for('cashup.tips_totals') }}">
         <input type="hidden" name="view" value="month">
         <label for="tipMonth">Month</label>
         <input id="tipMonth" type="month" name="month" value="{{ month_value }}" required>
@@ -150,18 +184,19 @@
         <a href="{{ url_for('cashup.tips_totals', view='month', month=next_month) }}" class="btn btn-sm btn-outline-dark">Next month</a>
     </form>
     {% else %}
-    <form class="period-form" method="get" action="{{ url_for('cashup.tips_totals') }}">
+    <form class="period-form no-print" method="get" action="{{ url_for('cashup.tips_totals') }}">
         <input type="hidden" name="view" value="custom">
         <label for="tipStart">From</label>
         <input id="tipStart" type="date" name="start" value="{{ start.isoformat() }}" required>
         <label for="tipEnd">To</label>
         <input id="tipEnd" type="date" name="end" value="{{ end.isoformat() }}" required>
         <button type="submit" class="btn btn-sm btn-outline-dark">Show</button>
+        <button type="button" class="btn btn-sm btn-dark" id="printTipsBtn">Print</button>
     </form>
     {% endif %}
 
     <h2>Totals</h2>
-    <p class="sheet-meta" style="margin-top: -0.35rem;">Each person's total uses the tips sheet. A typed figure replaces the cash-up tip. The 3% card levy comes off that person's total for this period.</p>
+    <p class="sheet-meta no-print" style="margin-top: -0.35rem;">Each person's total uses the tips sheet. A typed figure replaces the cash-up tip. The 5% card levy comes off that person's total for this period.</p>
     <div class="summary-grid">
         <div class="summary-item">
             <div class="label">People</div>
@@ -172,7 +207,7 @@
             <div class="sheet-value">{{ total_gross|money }}</div>
         </div>
         <div class="summary-item">
-            <div class="label">CC Levy (3%)</div>
+            <div class="label">CC Levy (5%)</div>
             <div class="sheet-value">{{ total_levy|money }}</div>
         </div>
         <div class="summary-item">
@@ -218,9 +253,19 @@
         </table>
     </div>
 
-    <div class="sheet-actions">
+    <div class="sheet-actions no-print">
         <a href="{{ url_for('cashup.tips_sheet', week_start=start.isoformat()) }}" class="btn btn-outline-dark">Weekly tips sheet</a>
         <a href="{{ url_for('cashup.new_cashup') }}" class="btn btn-outline-dark">Back to Cash-Up</a>
     </div>
 </div>
+{% endblock %}
+
+{% block extra_js %}
+{% if view == 'custom' %}
+<script>
+document.getElementById('printTipsBtn').addEventListener('click', function () {
+    window.print();
+});
+</script>
+{% endif %}
 {% endblock %}

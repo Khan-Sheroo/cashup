@@ -1415,9 +1415,9 @@ def clear_all_cashups():
 
 
 def tip_after_levy(total):
-    """Return (tips after 3% card levy, the 3% levy), both to the cent."""
+    """Return (tips after 5% card levy, the 5% levy), both to the cent."""
     gross = Decimal(str(total)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
-    levy = (gross * Decimal('0.03')).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+    levy = (gross * Decimal('0.05')).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
     net = (gross - levy).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
     return float(net), float(levy)
 
