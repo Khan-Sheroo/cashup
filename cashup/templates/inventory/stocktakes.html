@@ -35,6 +35,30 @@
         type the counts in (same order as the sheet) → <strong>Confirm</strong> → review the <strong>Variance</strong>.</p>
 
     <h2>History</h2>
+    <form method="GET" class="field-grid" style="align-items:end;">
+        <div class="settings-field">
+            <div class="label">Date</div>
+            <input type="date" name="date" value="{{ filter_date or '' }}">
+        </div>
+        <div class="settings-field">
+            <div class="label">Location</div>
+            <select name="location_id">
+                <option value="">All</option>
+                {% for loc in locations %}
+                <option value="{{ loc.id }}" {% if filter_location == loc.id %}selected{% endif %}>{{ loc.name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="settings-field">
+            <div class="label">Status</div>
+            <select name="status">
+                <option value="">All</option>
+                <option value="draft" {% if filter_status == 'draft' %}selected{% endif %}>Draft</option>
+                <option value="confirmed" {% if filter_status == 'confirmed' %}selected{% endif %}>Confirmed</option>
+            </select>
+        </div>
+        <button class="btn btn-outline-dark" type="submit">Filter</button>
+    </form>
     <div class="table-responsive">
         <table class="sheet-table">
             <thead>
@@ -51,8 +75,11 @@
                     <td class="col-center">
                         <div class="btn-row justify-content-center">
                             {% if take.status == 'draft' %}
-                            <a href="{{ url_for('inventory.count_stocktake', take_id=take.id) }}" class="btn btn-sm btn-dark">Count</a>
+                            <a href="{{ url_for('voice_stock.voice_count', take_id=take.id) }}" class="btn btn-sm btn-dark">Voice Count</a>
+                            <a href="{{ url_for('inventory.count_stocktake', take_id=take.id) }}" class="btn btn-sm btn-outline-dark">Sheet</a>
                             <a href="{{ url_for('inventory.print_count_sheet', take_id=take.id) }}" target="_blank" class="btn btn-sm btn-outline-dark">Print Sheet</a>
+                            {% else %}
+                            <a href="{{ url_for('voice_stock.voice_count', take_id=take.id) }}" class="btn btn-sm btn-outline-dark">View count</a>
                             {% endif %}
                             <a href="{{ url_for('inventory.variance', take_id=take.id) }}" class="btn btn-sm btn-outline-dark">Variance</a>
                             {% if take.status == 'draft' %}

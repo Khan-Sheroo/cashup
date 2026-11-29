@@ -304,6 +304,7 @@ class CostItem(db.Model):
     unit = db.Column(db.String(40), nullable=False, default='each')
     pack_size = db.Column(db.Numeric(12, 4), nullable=False, default=1)
     cost_price = db.Column(db.Numeric(12, 4), nullable=False, default=0)
+    sale_price = db.Column(db.Numeric(12, 4), nullable=True)
     category = db.Column(db.String(80), nullable=True)
     # Stock is counted in count_unit (e.g. Bot, Glass); count_factor = recipe units per count unit
     count_unit = db.Column(db.String(20), nullable=True)
@@ -314,6 +315,12 @@ class CostItem(db.Model):
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
     recipe_lines = db.relationship('RecipeLine', backref='item', lazy=True)
+    voice_aliases = db.relationship(
+        'CostItemAlias', backref='item', lazy=True, cascade='all, delete-orphan',
+    )
+    pack_conversions = db.relationship(
+        'CostItemConversion', backref='item', lazy=True, cascade='all, delete-orphan',
+    )
 
     def __repr__(self):
         return f'<CostItem {self.name}>'
@@ -761,6 +768,36 @@ class StockTake(db.Model):
             return []
 
 
+class CostItemAlias(db.Model):
+    """Spoken or informal name that should match a cost item during voice stock taking."""
+    __tablename__ = 'cost_item_alias'
+
+    id = db.Column(db.Integer, primary_key=True)
+    item_id = db.Column(db.Integer, db.ForeignKey('cost_item.id'), nullable=False, index=True)
+    alias = db.Column(db.String(200), nullable=False)
+    alias_key = db.Column(db.String(200), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        db.UniqueConstraint('alias_key', name='uq_cost_item_alias_key'),
+    )
+
+
+class CostItemConversion(db.Model):
+    """How many of the item's count unit are in a spoken pack unit (e.g. 1 case = 24 bottles)."""
+    __tablename__ = 'cost_item_conversion'
+
+    id = db.Column(db.Integer, primary_key=True)
+    item_id = db.Column(db.Integer, db.ForeignKey('cost_item.id'), nullable=False, index=True)
+    source_unit = db.Column(db.String(40), nullable=False)
+    conversion_factor = db.Column(db.Numeric(12, 4), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        db.UniqueConstraint('item_id', 'source_unit', name='uq_cost_item_conversion'),
+    )
+
+
 class StockTakeLine(db.Model):
     __tablename__ = 'stock_take_line'
 
@@ -770,6 +807,9 @@ class StockTakeLine(db.Model):
     counted = db.Column(db.Numeric(14, 4), nullable=False, default=0)  # count units
     expected_base = db.Column(db.Numeric(14, 4), nullable=True)  # snapshot at confirm
     unit_cost = db.Column(db.Numeric(12, 4), nullable=True)  # snapshot at confirm
+    input_method = db.Column(db.String(20), nullable=False, default='manual')
+    transcription = db.Column(db.Text, nullable=True)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
     item = db.relationship('CostItem')
 

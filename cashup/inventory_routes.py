@@ -1085,9 +1085,24 @@ def delete_sales(import_id):
 
 @inventory_bp.route('/stocktakes')
 def stocktakes():
-    rows = StockTake.query.order_by(StockTake.count_date.desc(), StockTake.id.desc()).all()
-    return render_template('inventory/stocktakes.html', stocktakes=rows,
-                           locations=Location.ordered(), today=date.today())
+    rows = StockTake.query
+    filter_date = _parse_date(request.args.get('date'))
+    filter_location = _parse_int(request.args.get('location_id'))
+    filter_status = (request.args.get('status') or '').strip()
+    if filter_date:
+        rows = rows.filter(StockTake.count_date == filter_date)
+    if filter_location:
+        rows = rows.filter(StockTake.location_id == filter_location)
+    if filter_status in ('draft', 'confirmed'):
+        rows = rows.filter(StockTake.status == filter_status)
+    rows = rows.order_by(StockTake.count_date.desc(), StockTake.id.desc()).all()
+    return render_template(
+        'inventory/stocktakes.html', stocktakes=rows,
+        locations=Location.ordered(), today=date.today(),
+        filter_date=filter_date.isoformat() if filter_date else '',
+        filter_location=filter_location,
+        filter_status=filter_status,
+    )
 
 
 @inventory_bp.route('/stocktakes/new', methods=['POST'])

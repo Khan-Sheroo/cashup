@@ -1,11 +1,16 @@
 import json
+import os
+from pathlib import Path
 
+from dotenv import load_dotenv
 from flask import Flask
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import inspect, text
-from pathlib import Path
 
 db = SQLAlchemy()
+
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(_PROJECT_ROOT / '.env', encoding='utf-8-sig', override=True)
 
 
 def _ensure_schema(app):
@@ -78,6 +83,7 @@ def _ensure_schema(app):
                 'count_unit': 'VARCHAR(20)',
                 'count_factor': 'NUMERIC(12, 4)',
                 'par_level': 'NUMERIC(12, 4)',
+                'sale_price': 'NUMERIC(12, 4)',
             }
             for name, col_type in new_item_columns.items():
                 if name not in columns:
@@ -133,6 +139,25 @@ def _ensure_schema(app):
                             f'REFERENCES cost_item(id)'
                         ))
 
+        if 'stock_take_line' in tables:
+            columns = {c['name'] for c in inspector.get_columns('stock_take_line')}
+            if 'input_method' not in columns:
+                with db.engine.begin() as conn:
+                    conn.execute(text(
+                        "ALTER TABLE stock_take_line ADD COLUMN input_method "
+                        "VARCHAR(20) DEFAULT 'manual' NOT NULL"
+                    ))
+            if 'transcription' not in columns:
+                with db.engine.begin() as conn:
+                    conn.execute(text(
+                        'ALTER TABLE stock_take_line ADD COLUMN transcription TEXT'
+                    ))
+            if 'updated_at' not in columns:
+                with db.engine.begin() as conn:
+                    conn.execute(text(
+                        'ALTER TABLE stock_take_line ADD COLUMN updated_at DATETIME'
+                    ))
+
         from cashup.models import DEFAULT_LOCATIONS, Location
         existing = {loc.name for loc in Location.query.all()}
         added = False
@@ -175,9 +200,9 @@ def _disable_tip_columns():
 def create_app(config_name='development'):
     """Application factory pattern"""
     app = Flask(__name__)
-    
+
     # Configuration
-    app.config['SECRET_KEY'] = 'dev-secret-key-change-in-production'
+    app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'dev-secret-key-change-in-production')
     app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///cashup.db'
     app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
     app.config['TEMPLATES_AUTO_RELOAD'] = True
@@ -185,6 +210,11 @@ def create_app(config_name='development'):
     app.config['UPLOAD_FOLDER'] = str(upload_root)
     app.config['MAX_CONTENT_LENGTH'] = 32 * 1024 * 1024  # 32 MB total per request
     upload_root.mkdir(parents=True, exist_ok=True)
+    if config_name == 'testing':
+        app.config['TESTING'] = True
+        app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///:memory:'
+        app.config['SECRET_KEY'] = 'test-secret'
+        app.config['UPLOAD_FOLDER'] = str(Path(app.root_path).parent / 'uploads' / 'test')
     
     # Initialize extensions
     db.init_app(app)
@@ -193,12 +223,14 @@ def create_app(config_name='development'):
     from cashup.routes import main_bp, staff_bp, cashup_bp, settings_bp
     from cashup.recipe_routes import recipes_bp
     from cashup.inventory_routes import inventory_bp
+    from cashup.stock.routes import stock_bp
     app.register_blueprint(main_bp)
     app.register_blueprint(staff_bp)
     app.register_blueprint(cashup_bp)
     app.register_blueprint(settings_bp)
     app.register_blueprint(recipes_bp)
     app.register_blueprint(inventory_bp)
+    app.register_blueprint(stock_bp)
 
     @app.template_filter('qty')
     def qty_filter(value, places=2):

@@ -1,0 +1,166 @@
+{% extends "inventory/_layout.html" %}
+
+{% block title %}Voice Count {{ take.location.name }} - CashUp{% endblock %}
+
+{% block inv_css %}
+<style>
+    .voice-page { max-width: 40rem; }
+    .voice-status {
+        border: 1px solid #333;
+        padding: 0.55rem 0.75rem;
+        margin-bottom: 0.75rem;
+        font-size: 0.9rem;
+        display: flex;
+        justify-content: space-between;
+        gap: 0.5rem;
+        flex-wrap: wrap;
+    }
+    .voice-status[data-state="recording"] { background: #fbe9e9; }
+    .voice-status[data-state="processing"] { background: #fff6d6; }
+    .voice-status[data-state="saved"] { background: #e6f4ea; }
+    .voice-status[data-state="error"] { background: #fbe9e9; }
+    .voice-status[data-state="confirm"] { background: #fff6d6; }
+    .mic-wrap { display: flex; flex-direction: column; align-items: center; gap: 0.5rem; margin: 1rem 0; }
+    .mic-btn {
+        width: 7rem; height: 7rem; border-radius: 50%;
+        border: 3px solid #111; background: #fff; font-size: 2.4rem;
+        line-height: 1;
+    }
+    .mic-btn.recording { background: #111; color: #fff; }
+    .mic-btn:disabled { opacity: 0.45; }
+    .transcript-box, .confirm-box {
+        border: 1px solid #333; padding: 0.75rem; margin-bottom: 0.75rem; min-height: 2.5rem;
+    }
+    .entry-list { list-style: none; padding: 0; margin: 0; }
+    .entry-list li {
+        border: 1px solid #333; padding: 0.55rem 0.65rem; margin-bottom: 0.4rem;
+        display: grid; grid-template-columns: 1fr auto; gap: 0.35rem 0.75rem; align-items: center;
+    }
+    .entry-list .meta { font-size: 0.75rem; color: #666; }
+    .candidate-btn {
+        display: block; width: 100%; text-align: left; margin-bottom: 0.35rem;
+        border: 1px solid #333; padding: 0.4rem 0.55rem; cursor: pointer; background: #fff;
+    }
+    .candidate-btn.selected { background: #111; color: #fff; }
+    .candidate-btn input { margin-right: 0.35rem; }
+    .confirm-toolbar { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+    .confirm-line { border-bottom: 1px solid #ddd; }
+    .confirm-line legend { font-size: 1rem; }
+    .manual-row { display: grid; grid-template-columns: 1fr 6.5rem auto; gap: 0.4rem; align-items: start; }
+    .item-search { position: relative; min-width: 0; }
+    .item-search-native {
+        position: absolute; width: 1px; height: 1px; padding: 0; margin: 0;
+        opacity: 0; pointer-events: none;
+    }
+    .item-search-input {
+        width: 100%; border: 1px solid #333; border-radius: 0; padding: 0.35rem 0.5rem;
+    }
+    .item-search-list {
+        position: absolute; z-index: 40; left: 0; right: 0; top: 100%;
+        max-height: 16rem; overflow: auto; background: #fff;
+        border: 1px solid #333; border-top: 0;
+    }
+    .item-search-option {
+        display: block; width: 100%; text-align: left; border: 0; background: #fff;
+        padding: 0.35rem 0.5rem; font-size: 0.9rem;
+    }
+    .item-search-option.is-active,
+    .item-search-option:hover { background: #e7eef8; }
+    .item-search-option.is-selected { font-weight: 700; }
+    .item-search-empty { padding: 0.45rem 0.5rem; color: #666; font-size: 0.85rem; }
+    @media (max-width: 520px) {
+        .manual-row { grid-template-columns: 1fr; }
+    }
+</style>
+{% endblock %}
+
+{% block inv_content %}
+<div class="work-sheet voice-page">
+    <h1>Voice Count — {{ take.location.name }}</h1>
+    <div class="sheet-meta">
+        <small>{{ take.count_date.strftime('%d/%m/%Y') }}{% if take.note %} · {{ take.note }}{% endif %} · {{ take.status }}</small>
+        <div class="d-flex gap-2 flex-wrap">
+            <a href="{{ url_for('inventory.count_stocktake', take_id=take.id) }}" class="btn btn-outline-dark btn-sm">Sheet count</a>
+            <a href="{{ url_for('inventory.variance', take_id=take.id) }}" class="btn btn-outline-dark btn-sm">Review</a>
+        </div>
+    </div>
+
+    <div class="totals-box">
+        <div><div class="t-label">Items counted</div><div class="t-value" id="counted-n">{{ entries|length }}</div></div>
+        <div><div class="t-label">Voice service</div><div class="t-value" style="font-size:1rem;">
+            {% if voice_configured %}Ready{% else %}Not configured{% endif %}
+        </div></div>
+    </div>
+
+    {% if not voice_configured %}
+    <div class="alert alert-warning" style="border-radius:0;">
+        Set <code>OPENAI_API_KEY</code> in a <code>.env</code> file to transcribe recordings.
+        You can still type counts below, or paste a spoken sentence into the transcript box.
+    </div>
+    {% endif %}
+
+    {% if locked %}
+    <div class="alert alert-secondary" style="border-radius:0;">This stock take is confirmed. Reverse it from the variance page to edit.</div>
+    {% else %}
+    <div class="voice-status" id="voice-status" data-state="idle">
+        <span id="voice-status-text">Tap the microphone, speak a count, tap again to stop.</span>
+        <span id="voice-status-mode" class="muted">Idle</span>
+    </div>
+
+    <div class="mic-wrap">
+        <button type="button" class="mic-btn" id="mic-btn" aria-label="Record count">●</button>
+        <div class="small muted" id="mic-hint">Tap to record</div>
+    </div>
+
+    <div class="settings-field mb-3">
+        <div class="label">Transcript</div>
+        <div class="transcript-box" id="transcript-display">—</div>
+        <form id="typed-transcript" class="d-flex gap-2 mt-2">
+            <input type="text" id="transcript-input" class="form-control" style="border-radius:0;"
+                   placeholder="Or type: Castle Lite, 48 bottles">
+            <button class="btn btn-outline-dark" type="submit">Parse</button>
+        </form>
+    </div>
+
+    <div class="confirm-box d-none" id="confirm-box"></div>
+
+    <h2>Manual entry</h2>
+    <form id="manual-form" class="manual-row mb-3">
+        <select id="manual-item" required>
+            <option value="">Select product</option>
+            {% for item in items %}
+            <option value="{{ item.id }}" data-unit="{{ item.count_unit_label() }}">{{ item.name }} ({{ item.count_unit_label() }})</option>
+            {% endfor %}
+        </select>
+        <input type="number" id="manual-qty" step="any" min="0" placeholder="Qty" required>
+        <button class="btn btn-dark" type="submit">Add</button>
+    </form>
+    {% endif %}
+
+    <h2>Counted this session</h2>
+    <ul class="entry-list" id="entry-list"></ul>
+    {% if not locked %}
+    <div class="sheet-actions">
+        <button type="button" class="btn btn-outline-dark" id="undo-btn">Undo last</button>
+        <a href="{{ url_for('inventory.variance', take_id=take.id) }}" class="btn btn-dark">Review &amp; confirm</a>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/stocktake_voice.js') }}?v=12"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    initVoiceStock({
+        takeId: {{ take.id }},
+        locked: {{ locked|tojson }},
+        voiceConfigured: {{ voice_configured|tojson }},
+        entries: {{ entries|tojson }},
+        parseUrl: {{ url_for('voice_stock.api_voice_parse', take_id=take.id)|tojson }},
+        entriesUrl: {{ url_for('voice_stock.api_entries', take_id=take.id)|tojson }},
+        entryUrl: {{ url_for('voice_stock.api_update_entry', entry_id=0)|tojson }}
+    });
+});
+</script>
+{% endblock %}

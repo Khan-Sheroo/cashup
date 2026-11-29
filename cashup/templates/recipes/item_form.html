@@ -47,6 +47,7 @@
     }
     .settings-field input[type="text"],
     .settings-field input[type="number"],
+    .settings-field textarea,
     .settings-field select {
         border: 1px solid #333;
         border-radius: 0;
@@ -105,6 +106,20 @@
         border-radius: 0;
         border-width: 1px;
     }
+    .voice-item-box {
+        border: 1px solid #333;
+        padding: 0.75rem 0.85rem;
+        margin-bottom: 1rem;
+    }
+    .voice-item-box .mic-row {
+        display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;
+    }
+    .item-mic-btn {
+        width: 3.2rem; height: 3.2rem; border-radius: 50%;
+        border: 2px solid #111; background: #fff; font-size: 1.2rem; line-height: 1;
+    }
+    .item-mic-btn.recording { background: #111; color: #fff; }
+    .voice-item-status { font-size: 0.85rem; color: #555; flex: 1; }
 </style>
 {% endblock %}
 
@@ -113,6 +128,26 @@
     <h1>{{ 'Edit Item' if item else 'Add Item' }}</h1>
     <div class="sheet-meta">
         <small>Enter what you buy (e.g. 750 ml bottle @ {{ currency_symbol }}300) — recipes use the unit cost.</small>
+    </div>
+
+    <h2>Voice</h2>
+    <div class="voice-item-box" id="item-voice">
+        <div class="mic-row">
+            <button type="button" class="item-mic-btn" id="item-mic-btn" aria-label="Record item">●</button>
+            <div class="voice-item-status" id="item-voice-status">
+                {% if voice_configured %}
+                Tap, then say e.g. “Smirnoff vodka, category rum, measured in millilitre, cost 10, sale value 20”.
+                {% else %}
+                Voice is not configured. Type the sentence below, or fill the form.
+                {% endif %}
+            </div>
+        </div>
+        <form id="item-voice-typed" class="d-flex gap-2 mt-2">
+            <input type="text" id="item-voice-input" class="form-control" style="border-radius:0;"
+                   placeholder="Or type: Smirnoff vodka, category rum, measured in millilitre, cost 10, sale 20">
+            <button class="btn btn-outline-dark" type="submit">Parse</button>
+        </form>
+        <div class="hint" id="item-voice-transcript" style="margin-top:0.4rem;font-size:0.8rem;color:#666;"></div>
     </div>
 
     <h2>Details</h2>
@@ -153,6 +188,14 @@
                    placeholder="300">
             <div class="hint">What you pay for the full pack size above</div>
         </div>
+        <div class="settings-field">
+            <div class="label">Sale Value</div>
+            <input type="number" name="sale_price" id="sale-price" step="0.01" min="0"
+                   class="numeric-input"
+                   value="{{ item.sale_price if item and item.sale_price is not none else '' }}"
+                   placeholder="Optional">
+            <div class="hint">What you sell it for, if this item is sold as-is</div>
+        </div>
 
         <div class="derived-cost">
             <div class="label">Cost per <span id="unit-label">unit</span></div>
@@ -191,6 +234,29 @@
             </div>
         </div>
         <div class="settings-field">
+            <div class="label">Spoken aliases</div>
+            <textarea name="aliases" rows="4" placeholder="One per line, e.g. Castle Light">{{ aliases_text }}</textarea>
+            <div class="hint">Voice stock taking matches these names (case-insensitive). Duplicate aliases on another item are skipped.</div>
+        </div>
+        <div class="pack-row">
+            <div class="settings-field">
+                <div class="label">Count units per case</div>
+                <input type="number" name="conv_case" step="0.0001" min="0" class="numeric-input"
+                       value="{{ conv_case or '' }}" placeholder="e.g. 24">
+            </div>
+            <div class="settings-field">
+                <div class="label">Count units per crate</div>
+                <input type="number" name="conv_crate" step="0.0001" min="0" class="numeric-input"
+                       value="{{ conv_crate or '' }}" placeholder="e.g. 12">
+            </div>
+        </div>
+        <div class="settings-field">
+            <div class="label">Count units per pack</div>
+            <input type="number" name="conv_pack" step="0.0001" min="0" class="numeric-input"
+                   value="{{ conv_pack or '' }}" placeholder="Optional">
+            <div class="hint">Used when someone says “3 cases”. Do not guess sizes — leave blank if unknown.</div>
+        </div>
+        <div class="settings-field">
             <div class="label">Par Level (in count units)</div>
             <input type="number" name="par_level" step="0.01" min="0" class="numeric-input"
                    value="{{ item.par_level if item and item.par_level is not none else '' }}"
@@ -210,6 +276,43 @@
             <a href="{{ url_for('recipes.list_items') }}" class="btn btn-outline-dark">Cancel</a>
         </div>
     </form>
+
+    {% if item %}
+    <h2>Recipe instead</h2>
+    {% if existing_recipe %}
+    <p class="sheet-meta">This name is already a recipe:
+        <a href="{{ url_for('recipes.edit_recipe', recipe_id=existing_recipe.id) }}">{{ existing_recipe.name }}</a>.
+        Sales of that recipe pull the ingredients you set there (for example the keg).</p>
+    {% else %}
+    <p class="sheet-meta">Use this when a sale (e.g. Seybrew Large) should take stock from another item (e.g. Seybrew keg), not as its own counted product.</p>
+    <form method="POST" action="{{ url_for('recipes.convert_item_to_recipe', item_id=item.id) }}" class="mb-3"
+          onsubmit="return confirm('Turn this into a recipe? Sales will pull from the item you choose. This item will be set inactive.');">
+        <div class="pack-row">
+            <div class="settings-field">
+                <div class="label">Pulls from *</div>
+                <select name="source_item_id" required>
+                    <option value="">Select item (e.g. keg)</option>
+                    {% for src in source_items %}
+                    <option value="{{ src.id }}">{{ src.name }} ({{ src.unit }})</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="settings-field">
+                <div class="label">Amount used per sale *</div>
+                <input type="number" name="source_qty" step="any" min="0.0001" required
+                       class="numeric-input" placeholder="e.g. 500">
+                <div class="hint">In the source item’s unit (ml of keg, etc.)</div>
+            </div>
+        </div>
+        <div class="settings-field">
+            <div class="label">Sale price</div>
+            <input type="number" name="sale_price" step="0.01" min="0" class="numeric-input"
+                   value="{{ item.sale_price if item.sale_price is not none else '' }}">
+        </div>
+        <button type="submit" class="btn btn-outline-dark">Convert to recipe</button>
+    </form>
+    {% endif %}
+    {% endif %}
 </div>
 {% endblock %}
 
@@ -258,5 +361,16 @@
     categoryInput.addEventListener('change', applySpiritDefaults);
     recalc();
 })();
+</script>
+<script src="{{ url_for('static', filename='js/item_voice.js') }}?v=3"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    if (window.initItemVoice) {
+        initItemVoice({
+            parseUrl: {{ url_for('recipes.api_item_voice_parse')|tojson }},
+            voiceConfigured: {{ voice_configured|tojson }}
+        });
+    }
+});
 </script>
 {% endblock %}

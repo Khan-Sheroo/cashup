@@ -14,7 +14,8 @@
         </small>
         <div class="d-flex gap-2 flex-wrap">
             {% if take.status == 'draft' %}
-            <a href="{{ url_for('inventory.count_stocktake', take_id=take.id) }}" class="btn btn-dark btn-sm">Edit Counts</a>
+            <a href="{{ url_for('voice_stock.voice_count', take_id=take.id) }}" class="btn btn-dark btn-sm">Voice Count</a>
+            <a href="{{ url_for('inventory.count_stocktake', take_id=take.id) }}" class="btn btn-outline-dark btn-sm">Sheet</a>
             {% endif %}
             <a href="{{ url_for('inventory.variance_print', take_id=take.id) }}" target="_blank" class="btn btn-outline-dark btn-sm">Print</a>
             <a href="{{ url_for('inventory.stocktakes') }}" class="btn btn-outline-dark btn-sm">All Stock Takes</a>

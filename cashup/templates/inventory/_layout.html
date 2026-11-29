@@ -173,7 +173,7 @@
     <a href="{{ url_for('inventory.requisitions') }}" class="{{ 'active' if 'requisition' in ep }}">Requisitions</a>
     <a href="{{ url_for('inventory.production') }}" class="{{ 'active' if 'production' in ep }}">Production</a>
     <a href="{{ url_for('inventory.sales') }}" class="{{ 'active' if 'sales' in ep }}">Sales Mix</a>
-    <a href="{{ url_for('inventory.stocktakes') }}" class="{{ 'active' if 'stocktake' in ep or ep == 'inventory.variance' }}">Stock Takes</a>
+    <a href="{{ url_for('inventory.stocktakes') }}" class="{{ 'active' if 'stocktake' in ep or ep in ('inventory.variance', 'voice_stock.voice_count') }}">Stock Takes</a>
     <a href="{{ url_for('recipes.list_items') }}">Items</a>
     <a href="{{ url_for('recipes.list_recipes') }}">Recipes</a>
     <a href="{{ url_for('inventory.testing_tools') }}" class="{{ 'active' if ep == 'inventory.testing_tools' }}">Testing</a>

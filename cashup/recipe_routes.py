@@ -1,10 +1,14 @@
 """Recipe cost calculator: items masterlist and recipes."""
-from flask import Blueprint, render_template, request, redirect, url_for, flash
+from flask import Blueprint, jsonify, render_template, request, redirect, url_for, flash
 from cashup import db
 from cashup.category_rules import guess_category
 from decimal import Decimal
 
-from cashup.models import BATCH_YIELD_UNITS, CostItem, InvoiceLine, Location, Recipe, RecipeLine, SalesLine
+from cashup.models import (
+    BATCH_YIELD_UNITS, CostItem, CostItemAlias, CostItemConversion, InvoiceLine, Location,
+    PosItemAlias, Recipe, RecipeLine, SalesLine,
+)
+from cashup.inventory_import import normalize_name
 from cashup.production import YIELD_UNIT_VALUES, sync_output_item
 from cashup.recipe_util import (
     COMMON_UNITS, DEFAULT_CATEGORIES, SPIRIT_BOTTLE_ML, SPIRIT_CATEGORIES, is_spirit_category,
@@ -201,7 +205,7 @@ def new_recipe():
         _apply_batch_settings(recipe, batch_values, was_batch=True)
         db.session.commit()
         flash(f'Recipe "{name}" created', 'success')
-        return redirect(url_for('recipes.edit_recipe', recipe_id=recipe.id))
+        return redirect(url_for('recipes.list_items'))
 
     return _render_recipe_form(None, items)
 
@@ -254,7 +258,7 @@ def edit_recipe(recipe_id):
         _apply_batch_settings(recipe, batch_values, was_batch)
         db.session.commit()
         flash(f'Recipe "{name}" saved', 'success')
-        return redirect(url_for('recipes.edit_recipe', recipe_id=recipe.id))
+        return redirect(url_for('recipes.list_items'))
 
     return _render_recipe_form(recipe, items)
 
@@ -396,6 +400,22 @@ def rename_category():
 
 
 def _render_item_form(item):
+    conversions = {}
+    aliases_text = ''
+    if item is not None:
+        aliases_text = '\n'.join(alias.alias for alias in item.voice_aliases)
+        conversions = {
+            row.source_unit: row.conversion_factor for row in item.pack_conversions
+        }
+    from cashup.stock.voice import voice_configured
+    existing_recipe = None
+    source_items = []
+    if item is not None:
+        existing_recipe = Recipe.query.filter(db.func.lower(Recipe.name) == item.name.lower()).first()
+        source_items = (
+            CostItem.query.filter(CostItem.active.is_(True), CostItem.id != item.id)
+            .order_by(CostItem.name).all()
+        )
     return render_template(
         'recipes/item_form.html',
         item=item,
@@ -403,6 +423,13 @@ def _render_item_form(item):
         categories=category_suggestions(),
         spirit_categories=SPIRIT_CATEGORIES,
         spirit_bottle_ml=SPIRIT_BOTTLE_ML,
+        aliases_text=aliases_text,
+        conv_case=conversions.get('case'),
+        conv_crate=conversions.get('crate'),
+        conv_pack=conversions.get('pack'),
+        voice_configured=voice_configured(),
+        existing_recipe=existing_recipe,
+        source_items=source_items,
     )
 
 
@@ -414,6 +441,7 @@ def _read_item_form(item_id=None):
         'unit': form.get('unit', '').strip(),
         'pack_size': to_decimal(form.get('pack_size'), None),
         'cost_price': to_decimal(form.get('cost_price'), None),
+        'sale_price': to_decimal(form.get('sale_price'), None),
         'active': form.get('active') == 'on',
         'category': form.get('category', '').strip() or None,
         'count_unit': form.get('count_unit', '').strip() or None,
@@ -428,6 +456,8 @@ def _read_item_form(item_id=None):
         return values, 'Pack size must be greater than zero'
     if values['cost_price'] is None or values['cost_price'] < 0:
         return values, 'Cost price must be a valid number'
+    if values['sale_price'] is not None and values['sale_price'] < 0:
+        return values, 'Sale value cannot be negative'
     if values['count_factor'] is not None and values['count_factor'] <= 0:
         return values, 'Recipe units per count unit must be greater than zero'
     if values['par_level'] is not None and values['par_level'] < 0:
@@ -438,6 +468,68 @@ def _read_item_form(item_id=None):
     if duplicate.first():
         return values, f'Item "{values["name"]}" already exists'
     return values, None
+
+
+def _sync_voice_fields(item):
+    """Save spoken aliases and pack conversions from the item form. Returns skipped alias count."""
+    skipped = 0
+    item.voice_aliases.clear()
+    item.pack_conversions.clear()
+    db.session.flush()
+    seen = set()
+    for line in (request.form.get('aliases') or '').splitlines():
+        alias = line.strip()
+        key = normalize_name(alias)
+        if not key or key == normalize_name(item.name) or key in seen:
+            continue
+        seen.add(key)
+        clash = CostItemAlias.query.filter_by(alias_key=key).first()
+        if clash is not None:
+            skipped += 1
+            continue
+        item.voice_aliases.append(CostItemAlias(alias=alias, alias_key=key))
+    for unit in ('case', 'crate', 'pack'):
+        factor = to_decimal(request.form.get('conv_' + unit))
+        if factor is not None and factor > 0:
+            item.pack_conversions.append(
+                CostItemConversion(source_unit=unit, conversion_factor=factor)
+            )
+    return skipped
+
+
+@recipes_bp.route('/items/api/voice/parse', methods=['POST'])
+def api_item_voice_parse():
+    """Transcribe and parse a spoken new-item description. Does not save."""
+    from cashup.stock.voice import (
+        ITEM_TRANSCRIBE_PROMPT, VoiceError, parse_item_transcript,
+        transcribe_audio, validate_audio, voice_configured,
+    )
+    text = (request.form.get('transcript') or '').strip()
+    if request.is_json:
+        text = text or ((request.json or {}).get('transcript') or '').strip()
+    if not text:
+        audio = request.files.get('audio')
+        if audio is None:
+            return jsonify({
+                'success': False,
+                'message': 'Record audio or type the item details.',
+                'voice_configured': voice_configured(),
+            }), 400
+        try:
+            data, filename, content_type = validate_audio(audio)
+            text = transcribe_audio(data, filename, content_type, prompt=ITEM_TRANSCRIBE_PROMPT)
+        except VoiceError as exc:
+            return jsonify({
+                'success': False,
+                'message': str(exc),
+                'code': exc.code,
+                'voice_configured': voice_configured(),
+            }), 400
+    parsed = parse_item_transcript(text)
+    parsed['success'] = not parsed.get('requires_clarification') or bool(parsed.get('name'))
+    parsed['transcript'] = text
+    parsed['voice_configured'] = voice_configured()
+    return jsonify(parsed)
 
 
 @recipes_bp.route('/items/add', methods=['GET', 'POST'])
@@ -457,12 +549,71 @@ def add_item():
             values['count_factor'] = values['count_factor'] or SPIRIT_BOTTLE_ML
         item = CostItem(**values)
         db.session.add(item)
+        db.session.flush()
+        skipped = _sync_voice_fields(item)
         db.session.commit()
         flash(f'Item "{item.name}" added' + (f' to category "{guessed}"' if guessed else ''),
               'success')
+        if skipped:
+            flash('Some aliases are already used on another item and were skipped.', 'warning')
         return redirect(url_for('recipes.list_items'))
 
     return _render_item_form(None)
+
+
+@recipes_bp.route('/items/<int:item_id>/convert-to-recipe', methods=['POST'])
+def convert_item_to_recipe(item_id):
+    """Turn a sold-as-is item into a recipe that pulls from another item (e.g. keg)."""
+    item = CostItem.query.get_or_404(item_id)
+    existing = Recipe.query.filter(db.func.lower(Recipe.name) == item.name.lower()).first()
+    if existing is not None:
+        flash(f'A recipe named "{existing.name}" already exists.', 'error')
+        return redirect(url_for('recipes.edit_recipe', recipe_id=existing.id))
+    source_id = request.form.get('source_item_id', '').strip()
+    qty = to_decimal(request.form.get('source_qty'), None)
+    sale = _parse_sale_price(request.form.get('sale_price'))
+    try:
+        source_id = int(source_id)
+    except (TypeError, ValueError):
+        source_id = None
+    source = CostItem.query.get(source_id) if source_id else None
+    if source is None or source.id == item.id:
+        flash('Choose the item this pours from (e.g. the keg).', 'error')
+        return redirect(url_for('recipes.edit_item', item_id=item.id))
+    if qty is None or qty <= 0:
+        flash('Enter how much of that item one sale uses.', 'error')
+        return redirect(url_for('recipes.edit_item', item_id=item.id))
+    if sale is False:
+        flash('Sale price must be a valid number', 'error')
+        return redirect(url_for('recipes.edit_item', item_id=item.id))
+    recipe = Recipe(
+        name=item.name,
+        sale_price=sale if sale is not None else item.sale_price,
+        notes=f'Converted from item — pulls from {source.name}',
+    )
+    db.session.add(recipe)
+    db.session.flush()
+    recipe.lines.append(RecipeLine(item_id=source.id, quantity=qty, sort_order=0))
+    n_alias = 0
+    for alias in PosItemAlias.query.filter_by(item_id=item.id).all():
+        alias.recipe_id = recipe.id
+        alias.item_id = None
+        n_alias += 1
+    SalesLine.query.filter_by(item_id=item.id).update(
+        {SalesLine.recipe_id: recipe.id, SalesLine.item_id: None},
+        synchronize_session=False,
+    )
+    item.active = False
+    db.session.commit()
+    flash(
+        f'"{item.name}" is now a recipe. Each sale uses {qty.normalize():f} {source.unit} of {source.name}. '
+        'Sales mix names that pointed at this item now use the recipe. '
+        'The old item is inactive so it is not sold as-is.',
+        'success',
+    )
+    if n_alias:
+        flash(f'Updated {n_alias} POS mapping{"s" if n_alias != 1 else ""}.', 'info')
+    return redirect(url_for('recipes.edit_recipe', recipe_id=recipe.id))
 
 
 @recipes_bp.route('/items/<int:item_id>', methods=['GET', 'POST'])
@@ -477,8 +628,11 @@ def edit_item(item_id):
             return _render_item_form(item)
         for key, value in values.items():
             setattr(item, key, value)
+        skipped = _sync_voice_fields(item)
         db.session.commit()
         flash(f'Item "{item.name}" saved', 'success')
+        if skipped:
+            flash('Some aliases are already used on another item and were skipped.', 'warning')
         return redirect(url_for('recipes.list_items'))
 
     return _render_item_form(item)

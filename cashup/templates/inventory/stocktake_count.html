@@ -9,6 +9,7 @@
     <div class="sheet-meta">
         <small>Enter the physical count in each item's count unit. Leave blank if not counted (blank items are not adjusted).</small>
         <div class="d-flex gap-2 flex-wrap">
+            <a href="{{ url_for('voice_stock.voice_count', take_id=take.id) }}" class="btn btn-dark btn-sm">Voice Count</a>
             <a href="{{ url_for('inventory.variance', take_id=take.id) }}" class="btn btn-outline-dark btn-sm">Preview Variance</a>
         </div>
     </div>

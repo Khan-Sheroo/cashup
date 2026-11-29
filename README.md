@@ -128,6 +128,35 @@ The application uses SQLite by default. The database file (`cashup.db`) will be 
 - **staff**: Staff member information
 - **cashup**: Cash-up records linked to staff members
 
+### Voice stock taking
+
+Walk a location with a phone: **Inventory → Stock Takes → Start Stock Take → Voice Count**.
+
+Tap the microphone, say something like “Castle Lite, 48 bottles”, tap again to stop. Unique catalogue matches save immediately (with undo). Ambiguous names (for example several Cokes) ask you to pick. Manual entry always works, including when speech is not configured.
+
+Counts still live on the existing stock take (one line per item). Confirming the take from **Review** updates stock levels as before.
+
+Spoken names: add aliases and case/crate sizes on **Recipes → Items → Edit item**. The parser never invents pack sizes.
+
+**Voice configuration (optional)** — put these in a `.env` file in the project root (not committed):
+
+| Variable | Purpose |
+|---|---|
+| `OPENAI_API_KEY` | Enables cloud transcription (Whisper) and optional LLM parse fallback |
+| `OPENAI_TRANSCRIBE_MODEL` | Default `whisper-1` |
+| `OPENAI_PARSE_MODEL` | Default `gpt-4o-mini`, used only when the built-in phrase parser is unsure |
+| `OPENAI_TRANSCRIBE_LANGUAGE` | Default `en` |
+
+Without an API key, type a sentence into the transcript box or enter quantities by hand. Disable voice by removing `OPENAI_API_KEY`.
+
+Microphone recording needs a secure context (localhost or HTTPS). Recordings are capped at 8 MB.
+
+Run the stock-taking tests:
+
+```
+python -m unittest tests.test_voice_stock
+```
+
 ## Future Enhancements (Out of Scope)
 
 - Excel import/export
