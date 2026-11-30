@@ -112,7 +112,7 @@
                 {% endif %}
             </select>
         </form>
-        <div class="d-flex gap-2 flex-wrap">
+        <!-- <div class="d-flex gap-2 flex-wrap">
             <form method="POST" action="{{ url_for('recipes.auto_categorize_items') }}" class="mb-0"
                   onsubmit="return confirm('Fill in categories for Uncategorised and From Sales Mix items based on their names? Items you have already categorised are not changed.');">
                 <button type="submit" class="btn btn-outline-dark btn-sm">Auto-categorise</button>
@@ -120,7 +120,7 @@
             <a href="{{ url_for('inventory.stock') }}" class="btn btn-outline-dark btn-sm">Live Stock</a>
             <a href="{{ url_for('recipes.list_recipes') }}" class="btn btn-outline-dark btn-sm">Recipes</a>
             <a href="{{ url_for('recipes.add_item') }}" class="btn btn-dark btn-sm">Add Item</a>
-        </div>
+        </div> -->
     </div>
 
     <h2>Item Master</h2>
@@ -200,7 +200,7 @@
     </div>
 
     {% if category_counts %}
-    <h2>Categories</h2>
+    <!-- <h2>Categories</h2>
     <table class="sheet-table cat-manage" style="max-width: 40rem;">
         <thead><tr><th>Category</th><th style="width: 12%;">Items</th><th style="width: 50%;">Rename / Merge</th></tr></thead>
         <tbody>
@@ -218,7 +218,7 @@
             </tr>
             {% endfor %}
         </tbody>
-    </table>
+    </table> -->
     <p class="small text-muted mt-1">Renaming to an existing category merges the two.</p>
     {% endif %}
 
