@@ -210,7 +210,7 @@ class VoiceStockDbTests(unittest.TestCase):
         )
         self.jameson = CostItem(
             name='Jameson Irish Whiskey', unit='ml', pack_size=750, cost_price=20,
-            category='Spirits', count_unit='Bot', count_factor=750, active=True,
+            category='Spirits', count_unit='ml', count_factor=1, active=True,
         )
         db.session.add_all([self.lite, self.coke200, self.coke330, self.jameson])
         db.session.flush()

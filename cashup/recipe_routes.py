@@ -11,7 +11,8 @@ from cashup.models import (
 from cashup.inventory_import import normalize_name
 from cashup.production import YIELD_UNIT_VALUES, sync_output_item
 from cashup.recipe_util import (
-    COMMON_UNITS, DEFAULT_CATEGORIES, SPIRIT_BOTTLE_ML, SPIRIT_CATEGORIES, is_spirit_category,
+    COMMON_UNITS, DEFAULT_CATEGORIES, SPIRIT_BOTTLE_ML, SPIRIT_CATEGORIES, WINE_CATEGORIES,
+    is_spirit_category, set_spirit_ml_count, set_wine_bottle_count,
     is_valid_unit, to_decimal,
 )
 
@@ -422,6 +423,7 @@ def _render_item_form(item):
         common_units=COMMON_UNITS,
         categories=category_suggestions(),
         spirit_categories=SPIRIT_CATEGORIES,
+        wine_categories=WINE_CATEGORIES,
         spirit_bottle_ml=SPIRIT_BOTTLE_ML,
         aliases_text=aliases_text,
         conv_case=conversions.get('case'),
@@ -545,9 +547,11 @@ def add_item():
             values['category'] = guessed
         if is_spirit_category(values['category']) and values['unit'] == 'each' and values['pack_size'] == 1:
             values.update(unit='ml', pack_size=SPIRIT_BOTTLE_ML)
-            values['count_unit'] = values['count_unit'] or 'Bot'
-            values['count_factor'] = values['count_factor'] or SPIRIT_BOTTLE_ML
+            values['count_unit'] = 'ml'
+            values['count_factor'] = Decimal('1')
         item = CostItem(**values)
+        set_spirit_ml_count(item)
+        set_wine_bottle_count(item)
         db.session.add(item)
         db.session.flush()
         skipped = _sync_voice_fields(item)
@@ -628,6 +632,8 @@ def edit_item(item_id):
             return _render_item_form(item)
         for key, value in values.items():
             setattr(item, key, value)
+        set_spirit_ml_count(item)
+        set_wine_bottle_count(item)
         skipped = _sync_voice_fields(item)
         db.session.commit()
         flash(f'Item "{item.name}" saved', 'success')

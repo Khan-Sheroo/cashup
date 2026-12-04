@@ -1,9 +1,12 @@
 """Parsers for POS sales mix PDFs, supplier PO/invoice PDFs, and stock take sheets."""
 from __future__ import annotations
 
+import base64
 import csv
 import difflib
 import io
+import json
+import os
 import re
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -232,30 +235,68 @@ def parse_invoice_csv(file_storage) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Stock take sheets (xlsx or csv)
+# Stock take sheets (xlsx, csv, scanned PDF / photo)
 # ---------------------------------------------------------------------------
+# Manual count sheets (the printed bar form): product name in column 0,
+# pack size in column 2 (330ML, 2LT), physical count in column 5.
+
+STOCK_NAME_COL = 0
+STOCK_SIZE_COL = 2
+STOCK_COUNT_COL = 5
+SIZE_TOKEN = re.compile(r'^\d+(?:\.\d+)?\s*(ml|mil|lt|l|ltr|cl|g|kg|bot|btl|can)?s?$', re.I)
+HEADING_WORDS = {
+    'product', 'item', 'description', 'beers', 'soft drinks', 'spirits',
+    'mixers', 'category', 'size', 'count', 'qty', 'cost', 'closing balance',
+    'stock take', 'stocktake', 'location', 'date', 'counted by', 'checked by',
+    'vodka', 'vodca', 'gin', 'whisky', 'whiskey', 'brandy', 'cognac',
+    'brandy cognac', 'tequila', 'tiquila', 'liqueur', 'inventory valuation sheet',
+}
+COUNT_HEADERS = {
+    'physical count', 'count', 'counted', 'closing balance', 'closing',
+    'qty', 'quantity',
+}
+
 
 def parse_stock_take_file(file_storage) -> list[dict]:
-    """Return [{'item_id': int|None, 'description': str, 'count': Decimal}] for counted rows."""
+    """Return counted rows: description, count, optional item_id / product_name / size."""
     filename = (getattr(file_storage, 'filename', '') or '').lower()
+    if filename.endswith(('.pdf', '.jpg', '.jpeg', '.png', '.webp')):
+        table = _stock_take_visual_table(file_storage, filename)
+        rows = _parse_positional_stock_rows(table)
+        if rows:
+            return rows
+        raise ValueError('Could not read product names and counts from that scan.')
     if filename.endswith(('.xlsx', '.xlsm')):
         table = _xlsx_rows(file_storage)
     else:
         headers, records = read_csv(file_storage)
         table = [headers] + records
 
+    header_rows = _parse_headered_stock_rows(table)
+    if header_rows:
+        return header_rows
+    positional = _parse_positional_stock_rows(table)
+    if positional:
+        return positional
+    raise ValueError(
+        'Could not find stock counts. Use a sheet with Description and Physical Count, '
+        'or the printed count form (name in column 1, size in column 3, count in column 6).'
+    )
+
+
+def _parse_headered_stock_rows(table: list[list]) -> list[dict]:
     header_idx = None
     for idx, row in enumerate(table[:30]):
         cells = [normalize_name(str(c)) if c is not None else '' for c in row]
-        if 'description' in cells and any(c in ('physical count', 'count', 'counted') for c in cells):
+        if 'description' in cells and any(c in COUNT_HEADERS for c in cells):
             header_idx = idx
             break
     if header_idx is None:
-        raise ValueError('Could not find a header row with "Description" and "Physical Count"')
+        return []
 
     header = [normalize_name(str(c)) if c is not None else '' for c in table[header_idx]]
     desc_col = header.index('description')
-    count_col = next(i for i, c in enumerate(header) if c in ('physical count', 'count', 'counted'))
+    count_col = next(i for i, c in enumerate(header) if c in COUNT_HEADERS)
     id_col = header.index('item id') if 'item id' in header else None
 
     results = []
@@ -263,11 +304,8 @@ def parse_stock_take_file(file_storage) -> list[dict]:
         def cell(col):
             return row[col] if col is not None and col < len(row) else None
         desc = str(cell(desc_col) or '').strip()
-        count = to_dec(cell(count_col))
-        if not desc:
-            continue
-        if count is None:
-            # Category headings and uncounted rows have no count
+        count = _eval_count(cell(count_col))
+        if not desc or count is None:
             continue
         item_id = None
         raw_id = cell(id_col)
@@ -276,8 +314,276 @@ def parse_stock_take_file(file_storage) -> list[dict]:
                 item_id = int(float(raw_id))
             except (TypeError, ValueError):
                 item_id = None
-        results.append({'item_id': item_id, 'description': desc, 'count': count})
+        results.append({
+            'item_id': item_id,
+            'description': desc,
+            'product_name': desc,
+            'size': None,
+            'count': count,
+        })
     return results
+
+
+def _cell_text(value) -> str:
+    if value is None:
+        return ''
+    return re.sub(r'\s+', ' ', str(value).replace('\n', ' ')).strip()
+
+
+def _is_heading(text: str) -> bool:
+    key = normalize_name(text)
+    if not key or key in HEADING_WORDS:
+        return True
+    if key.endswith('s') and key[:-1] in HEADING_WORDS:
+        return True
+    return False
+
+
+def _eval_count(value) -> Decimal | None:
+    """Parse 12, 40+1400, or 2100 + 950 + 700. Ignore costs like 0.36."""
+    text = _cell_text(value).lower().replace(',', ' ').replace('and', '+').replace('&', '+')
+    text = re.sub(r'[^0-9.+]', '', text)
+    text = re.sub(r'\++', '+', text).strip('+')
+    if not text:
+        return None
+    total = Decimal(0)
+    parts = 0
+    for part in text.split('+'):
+        part = part.strip().rstrip('.')
+        if not part:
+            continue
+        number = to_dec(part)
+        if number is None:
+            return None
+        total += number
+        parts += 1
+    if parts == 0:
+        return None
+    if parts == 1 and 0 < total < 1:
+        return None
+    return total
+
+
+def _row_count(row: list[str]) -> Decimal | None:
+    count = _eval_count(row[STOCK_COUNT_COL])
+    if count is not None:
+        return count
+    for cell in reversed(row[3:]):
+        if _eval_count(cell) is not None and ('+' in cell or re.search(r'\d{2,}', cell)):
+            return _eval_count(cell)
+    return None
+
+
+def _parse_positional_stock_rows(table: list[list]) -> list[dict]:
+    """Printed bar sheet: col 0 name, col 2 size, col 5 count. Blank names inherit the last product."""
+    results = []
+    last_name = ''
+    for raw in table:
+        row = [_cell_text(c) for c in (raw or [])]
+        while len(row) <= STOCK_COUNT_COL:
+            row.append('')
+        name = row[STOCK_NAME_COL]
+        size = row[STOCK_SIZE_COL]
+        if size and re.fullmatch(r'\d+(?:\.\d+)?', size):
+            size = ''
+        count = _row_count(row)
+        if name and _is_heading(name) and not SIZE_TOKEN.match(name):
+            last_name = ''
+            continue
+        if count is None:
+            continue
+        if SIZE_TOKEN.match(name) and not size:
+            size, name = name, ''
+        if name:
+            last_name = name
+        product = last_name
+        if not product:
+            continue
+        label = ' '.join(part for part in (product, size) if part)
+        results.append({
+            'item_id': None,
+            'description': label,
+            'product_name': product,
+            'size': size or None,
+            'count': count,
+        })
+    return results
+
+
+def _stock_take_visual_table(file_storage, filename: str) -> list[list]:
+    data = file_storage.read() if hasattr(file_storage, 'read') else file_storage
+    table = _pdf_embedded_tables(data) if filename.endswith('.pdf') else []
+    if table:
+        parsed = _parse_positional_stock_rows(table)
+        if parsed:
+            return table
+    images = _stock_take_images(data, filename)
+    return _vision_stock_table(images)
+
+
+def _pdf_embedded_tables(data: bytes) -> list[list]:
+    import pdfplumber
+
+    rows: list[list] = []
+    with pdfplumber.open(io.BytesIO(data)) as pdf:
+        for page in pdf.pages:
+            for table in page.extract_tables() or []:
+                rows.extend(table or [])
+    return rows
+
+
+def _as_jpeg(image, longest: int = 1800) -> bytes:
+    if image.mode not in ('RGB', 'L'):
+        image = image.convert('RGB')
+    else:
+        image = image.convert('RGB')
+    side = max(image.size)
+    if side > longest:
+        scale = longest / side
+        image = image.resize((int(image.width * scale), int(image.height * scale)))
+    out = io.BytesIO()
+    image.save(out, format='JPEG', quality=82)
+    return out.getvalue()
+
+
+def _stock_take_images(data: bytes, filename: str) -> list[bytes]:
+    from PIL import Image
+
+    pages = []
+    if filename.endswith('.pdf'):
+        import pdfplumber
+
+        with pdfplumber.open(io.BytesIO(data)) as pdf:
+            if not pdf.pages:
+                raise ValueError('That PDF has no pages.')
+            for page in pdf.pages:
+                pages.append(page.to_image(resolution=130).original)
+    else:
+        pages.append(Image.open(io.BytesIO(data)))
+
+    images: list[bytes] = []
+    for image in pages:
+        if image.height > image.width * 1.25:
+            overlap = int(image.height * 0.05)
+            bands = 3
+            for idx in range(bands):
+                top = 0 if idx == 0 else int(image.height * idx / bands) - overlap
+                bottom = image.height if idx == bands - 1 else int(image.height * (idx + 1) / bands) + overlap
+                images.append(_as_jpeg(image.crop((0, top, image.width, bottom))))
+        else:
+            images.append(_as_jpeg(image))
+    return images
+
+
+def _map_vision_row(raw) -> list[str] | None:
+    if isinstance(raw, dict):
+        return [
+            raw.get('name') or raw.get('product') or raw.get('description') or '',
+            '',
+            raw.get('size') or raw.get('unit') or '',
+            '',
+            '',
+            raw.get('count') or raw.get('qty') or raw.get('quantity') or raw.get('closing') or '',
+        ]
+    if isinstance(raw, list):
+        mapped = [_cell_text(c) for c in raw]
+        while len(mapped) <= STOCK_COUNT_COL:
+            mapped.append('')
+        if not mapped[STOCK_COUNT_COL] and len(raw) >= 3:
+            mapped[STOCK_COUNT_COL] = _cell_text(raw[-1])
+            mapped[STOCK_SIZE_COL] = mapped[STOCK_SIZE_COL] or _cell_text(raw[1] if len(raw) > 1 else '')
+        return mapped
+    return None
+
+
+def _vision_stock_table(images: list[bytes]) -> list[list]:
+    from cashup.stock.voice import OPENAI_CHAT_URL, _api_key
+    from urllib import error as urlerror
+    from urllib import request as urlrequest
+
+    api_key = _api_key()
+    if not api_key:
+        raise ValueError(
+            'This stock take is a scan. Set OPENAI_API_KEY to read it, '
+            'or upload Excel/CSV instead.'
+        )
+    model = os.environ.get('OPENAI_PARSE_MODEL', 'gpt-4o').strip() or 'gpt-4o'
+    seen: dict[str, list[str]] = {}
+    last_error = None
+    for image in images:
+        payload = json.dumps({
+            'model': model,
+            'temperature': 0,
+            'response_format': {'type': 'json_object'},
+            'messages': [
+                {
+                    'role': 'system',
+                    'content': (
+                        'Read an Inventory Valuation / stock-take scan. '
+                        'Return JSON {"rows":[{"name":"","size":"","count":""}]}. '
+                        'name = Description (first column). '
+                        'size = Size column unit, usually ml. '
+                        'count = HANDWRITTEN Closing Balance only. '
+                        'If handwriting is 40 + 1400, return "40+1400". '
+                        'Never copy printed opening/size figures (1060, 1200, 2180) or cost (0.36). '
+                        'Skip category headings and rows with no handwriting. '
+                        'Do not invent counts. Include every handwritten row you can see.'
+                    ),
+                },
+                {
+                    'role': 'user',
+                    'content': [
+                        {
+                            'type': 'text',
+                            'text': 'Extract every product with a handwritten Closing Balance.',
+                        },
+                        {
+                            'type': 'image_url',
+                            'image_url': {
+                                'url': 'data:image/jpeg;base64,' + base64.b64encode(image).decode('ascii'),
+                            },
+                        },
+                    ],
+                },
+            ],
+        }).encode('utf-8')
+        req = urlrequest.Request(
+            OPENAI_CHAT_URL,
+            data=payload,
+            headers={
+                'Authorization': f'Bearer {api_key}',
+                'Content-Type': 'application/json',
+            },
+            method='POST',
+        )
+        try:
+            with urlrequest.urlopen(req, timeout=120) as resp:
+                payload_out = json.loads(resp.read().decode('utf-8'))
+            parsed = json.loads(payload_out['choices'][0]['message']['content'])
+        except urlerror.HTTPError as exc:
+            detail = exc.read().decode('utf-8', errors='ignore')[:240]
+            last_error = ValueError(f'Could not read the scanned stock take ({exc.code}). {detail}')
+            continue
+        except (urlerror.URLError, TimeoutError, KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
+            last_error = ValueError('Could not read the scanned stock take. Try a clearer photo or Excel.')
+            last_error.__cause__ = exc
+            continue
+        rows = parsed.get('rows') if isinstance(parsed, dict) else None
+        if not isinstance(rows, list):
+            continue
+        for raw in rows:
+            mapped = _map_vision_row(raw)
+            if not mapped:
+                continue
+            name_key = normalize_name(mapped[0])
+            count_key = _cell_text(mapped[5])
+            if not name_key or not count_key:
+                continue
+            seen[name_key] = mapped
+    table = list(seen.values())
+    if not table:
+        raise last_error or ValueError('The scan did not return any count rows.')
+    return table
 
 
 def _xlsx_rows(file_storage) -> list[list]:
@@ -321,3 +627,105 @@ def _find_col(headers: list[str], names: tuple[str, ...]) -> int | None:
             if name in key:
                 return idx
     return None
+
+
+WEEK_DAY_KEYS = ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun')
+
+
+def parse_requisition_week_file(file_storage) -> dict:
+    """Read a scanned weekly requisition grid into outlet, week_start, and day quantities."""
+    filename = (getattr(file_storage, 'filename', '') or '').lower()
+    if not filename.endswith(('.pdf', '.jpg', '.jpeg', '.png', '.webp')):
+        raise ValueError('Upload a photo or PDF of the weekly requisition sheet.')
+    data = file_storage.read() if hasattr(file_storage, 'read') else file_storage
+    images = _stock_take_images(data, filename)
+    return _vision_requisition_week(images)
+
+
+def _vision_requisition_week(images: list[bytes]) -> dict:
+    from cashup.stock.voice import OPENAI_CHAT_URL, _api_key
+    from urllib import error as urlerror
+    from urllib import request as urlrequest
+
+    api_key = _api_key()
+    if not api_key:
+        raise ValueError('This requisition is a scan. Set OPENAI_API_KEY to read it.')
+    model = os.environ.get('OPENAI_PARSE_MODEL', 'gpt-4o').strip() or 'gpt-4o'
+    merged: dict[str, dict] = {}
+    outlet = ''
+    week_start = ''
+    last_error = None
+    for image in images:
+        payload = json.dumps({
+            'model': model,
+            'temperature': 0,
+            'response_format': {'type': 'json_object'},
+            'messages': [
+                {
+                    'role': 'system',
+                    'content': (
+                        'Read a handwritten weekly Store Room requisition. '
+                        'Return JSON {"outlet":"","week_start":"YYYY-MM-DD",'
+                        '"rows":[{"name":"","mon":"","tue":"","wed":"","thu":"","fri":"","sat":"","sun":""}]}. '
+                        'outlet is Main Bar, Chill Grill, or Peace Bar. '
+                        'week_start is the Monday date if printed. '
+                        'name is the printed item. Day cells are HANDWRITTEN quantities only. '
+                        'If a cell is 24 or x24 return "24". Skip rows with no handwriting. '
+                        'Do not invent quantities.'
+                    ),
+                },
+                {
+                    'role': 'user',
+                    'content': [
+                        {'type': 'text', 'text': 'Extract handwritten weekly requisition quantities.'},
+                        {
+                            'type': 'image_url',
+                            'image_url': {
+                                'url': 'data:image/jpeg;base64,' + base64.b64encode(image).decode('ascii'),
+                            },
+                        },
+                    ],
+                },
+            ],
+        }).encode('utf-8')
+        req = urlrequest.Request(
+            OPENAI_CHAT_URL,
+            data=payload,
+            headers={
+                'Authorization': f'Bearer {api_key}',
+                'Content-Type': 'application/json',
+            },
+            method='POST',
+        )
+        try:
+            with urlrequest.urlopen(req, timeout=120) as resp:
+                payload_out = json.loads(resp.read().decode('utf-8'))
+            parsed = json.loads(payload_out['choices'][0]['message']['content'])
+        except urlerror.HTTPError as exc:
+            detail = exc.read().decode('utf-8', errors='ignore')[:240]
+            last_error = ValueError(f'Could not read the requisition scan ({exc.code}). {detail}')
+            continue
+        except (urlerror.URLError, TimeoutError, KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
+            last_error = ValueError('Could not read the scanned requisition. Try a clearer photo.')
+            last_error.__cause__ = exc
+            continue
+        if not isinstance(parsed, dict):
+            continue
+        outlet = outlet or str(parsed.get('outlet') or '').strip()
+        week_start = week_start or str(parsed.get('week_start') or '').strip()
+        for raw in parsed.get('rows') or []:
+            if not isinstance(raw, dict):
+                continue
+            name = _cell_text(raw.get('name') or raw.get('item') or raw.get('product'))
+            if not name:
+                continue
+            key = normalize_name(name)
+            row = merged.setdefault(key, {'name': name, **{day: '' for day in WEEK_DAY_KEYS}})
+            for day in WEEK_DAY_KEYS:
+                qty = _cell_text(raw.get(day) or raw.get(day.title()) or '')
+                if qty and not row[day]:
+                    row[day] = qty
+    rows = [row for row in merged.values() if any(row[day] for day in WEEK_DAY_KEYS)]
+    if not rows:
+        raise last_error or ValueError('The scan did not return any requested quantities.')
+    return {'outlet': outlet, 'week_start': week_start, 'rows': rows}

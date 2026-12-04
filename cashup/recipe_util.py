@@ -65,6 +65,16 @@ UNIT_DIMENSIONS = {
 SPIRIT_CATEGORIES = ('Spirits', 'Liqueurs')
 SPIRIT_BOTTLE_ML = Decimal('750')
 SPIRIT_CASE_SIZES = (6, 12)
+WINE_CATEGORIES = (
+    'Wine', 'Sparkling Wine', 'White Wine', 'Red Wine', 'Rose Wine', 'Rosé Wine',
+)
+WINE_BOTTLE_ML = Decimal('750')
+WINE_GLASS_ML = Decimal('125')
+WINE_GLASS_UNIT = 'Gls'
+_WINE_GLASS_RE = re.compile(
+    r'(?:\(\s*(?:1\s*)?(?:glasses|glass|glss|gls)\s*\)|\b(?:1\s*)?(?:glasses|glass|glss|gls)\b)',
+    re.IGNORECASE,
+)
 
 _CASE_PATTERNS = (
     re.compile(r'\b(\d{1,2})\s*[x×*]\s*\d+(\.\d+)?\s*(ml|cl|l|lt|ltr)\b', re.IGNORECASE),
@@ -75,6 +85,100 @@ _CASE_PATTERNS = (
 
 def is_spirit_category(category: str | None) -> bool:
     return (category or '').strip().lower() in {c.lower() for c in SPIRIT_CATEGORIES}
+
+
+def is_spirit_sheet_group(group: str | None) -> bool:
+    key = (group or '').strip().lower()
+    return any(token in key for token in (
+        'rum', 'vodka', 'gin', 'whisky', 'whiskey', 'brandy', 'cognac',
+        'tequila', 'liqueur', 'aperitif',
+    ))
+
+
+def set_spirit_ml_count(item) -> Decimal | None:
+    """Count spirits in ml. Returns the previous count factor if stored counts should be scaled."""
+    if not is_spirit_category(item.category):
+        return None
+    unit = (item.unit or '').strip()
+    pack = Decimal(item.pack_size or 1)
+    if unit in ('', 'each', 'portion'):
+        item.unit = 'ml'
+        if pack == 1:
+            item.pack_size = SPIRIT_BOTTLE_ML
+    elif unit == 'L':
+        item.unit = 'ml'
+        item.pack_size = pack * Decimal('1000')
+    old_unit = (item.count_unit or '').strip().lower()
+    old_factor = Decimal(item.count_factor) if item.count_factor is not None else Decimal(item.pack_size or 1)
+    if old_factor <= 0:
+        old_factor = Decimal('1')
+    already = old_unit == 'ml' and old_factor == 1 and (item.unit or '') == 'ml'
+    item.count_unit = 'ml'
+    item.count_factor = Decimal('1')
+    if already:
+        return None
+    if old_unit in ('ml',):
+        return None
+    return old_factor
+
+
+def is_wine_category(category: str | None) -> bool:
+    return (category or '').strip().lower() in {c.lower() for c in WINE_CATEGORIES}
+
+
+def is_wine_sheet_group(group: str | None) -> bool:
+    key = (group or '').strip().lower()
+    return any(token in key for token in (
+        'sparkling wine', 'white wine', 'red wine', 'rose wine', 'rosé wine',
+    ))
+
+
+def is_wine_glass_name(name: str | None) -> bool:
+    return bool(_WINE_GLASS_RE.search(name or ''))
+
+
+def wine_count_label(name: str | None) -> str:
+    return '125ml Gls' if is_wine_glass_name(name) else 'Bot'
+
+
+def set_wine_count(item) -> bool:
+    """Count wine as Bot, or 125 ml Gls when the name is a glass pour. Returns True if changed."""
+    if not is_wine_category(item.category):
+        return False
+    if is_wine_glass_name(item.name):
+        current = Decimal(item.count_factor) if item.count_factor is not None else None
+        unit = (item.unit or '').strip()
+        pack = Decimal(item.pack_size or 1)
+        changed = False
+        if unit in ('', 'each', 'portion') or (unit != 'ml' and pack == 1):
+            item.unit = 'ml'
+            item.pack_size = WINE_GLASS_ML
+            changed = True
+        elif unit != 'ml':
+            item.unit = 'ml'
+            changed = True
+        if (item.count_unit or '') != WINE_GLASS_UNIT or current != WINE_GLASS_ML:
+            item.count_unit = WINE_GLASS_UNIT
+            item.count_factor = WINE_GLASS_ML
+            changed = True
+        return changed
+    unit = (item.unit or '').strip()
+    pack = Decimal(item.pack_size or 1)
+    if unit == 'ml':
+        factor = pack if pack >= 200 else WINE_BOTTLE_ML
+    elif unit == 'L':
+        factor = pack * Decimal('1000')
+    else:
+        factor = pack if pack > 0 else Decimal('1')
+    current = Decimal(item.count_factor) if item.count_factor is not None else None
+    if (item.count_unit or '') == 'Bot' and current == factor:
+        return False
+    item.count_unit = 'Bot'
+    item.count_factor = factor
+    return True
+
+
+set_wine_bottle_count = set_wine_count
 
 
 def case_bottles(description: str | None) -> int:

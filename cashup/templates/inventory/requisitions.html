@@ -2,12 +2,93 @@
 
 {% block title %}Requisitions - CashUp{% endblock %}
 
+{% block inv_css %}
+<style>
+    .week-panels { display: grid; gap: 0.75rem; margin-bottom: 1rem; }
+    .week-form {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr)) 13rem;
+        gap: 0.75rem;
+        align-items: stretch;
+    }
+    .week-actions {
+        display: flex;
+        flex-direction: column;
+        gap: 0.4rem;
+        min-height: 100%;
+    }
+    .week-actions .btn {
+        flex: 1 1 0;
+        width: 100%;
+        margin: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        min-height: 2.4rem;
+        white-space: nowrap;
+    }
+    @media (max-width: 900px) {
+        .week-form { grid-template-columns: 1fr; }
+        .week-actions { flex-direction: row; }
+        .week-actions .btn { min-height: 2.4rem; }
+    }
+</style>
+{% endblock %}
+
 {% block inv_content %}
 <div class="work-sheet">
     <h1>Requisitions</h1>
     <div class="sheet-meta">
-        <small>Stock issued from the Store Room to the Bar or Kitchen.</small>
+        <small>Stock issued from the Store Room to Main Bar, Chill Grill, or Peace Bar. Print the weekly sheet, fill quantities by day, then scan it back to transfer stock.</small>
         <a href="{{ url_for('inventory.new_requisition') }}" class="btn btn-dark btn-sm">New Requisition</a>
+    </div>
+
+    <h2>Weekly Store Sheet</h2>
+    <div class="week-panels">
+        <form method="GET" action="{{ url_for('inventory.print_requisition_week') }}" target="_blank" class="week-form">
+            <div class="settings-field">
+                <div class="label">Issue to</div>
+                <select name="to">
+                    {% for loc in outlets %}
+                    <option value="{{ loc.id }}">{{ 'Main Bar' if loc.name == 'Bar' else loc.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="settings-field">
+                <div class="label">Week commencing</div>
+                <input type="date" name="week" value="{{ monday.isoformat() }}">
+            </div>
+            <div class="settings-field">
+                <div class="label">Sheet</div>
+                <div class="small muted" style="padding-top:0.35rem;">Print, write quantities by day, then scan below.</div>
+            </div>
+            <div class="week-actions">
+                <button class="btn btn-outline-dark" type="submit">Print one outlet</button>
+                <button class="btn btn-outline-dark" type="submit" name="all" value="1">Print all three</button>
+            </div>
+        </form>
+        <form method="POST" action="{{ url_for('inventory.upload_requisition_week') }}" enctype="multipart/form-data" class="week-form">
+            <div class="settings-field">
+                <div class="label">Scanned sheet for</div>
+                <select name="to_location_id">
+                    {% for loc in outlets %}
+                    <option value="{{ loc.id }}">{{ 'Main Bar' if loc.name == 'Bar' else loc.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="settings-field">
+                <div class="label">Week commencing</div>
+                <input type="date" name="week" value="{{ monday.isoformat() }}">
+            </div>
+            <div class="settings-field">
+                <div class="label">Scan / photo</div>
+                <input type="file" name="file" accept=".pdf,.jpg,.jpeg,.png,.webp" required>
+            </div>
+            <div class="week-actions">
+                <button class="btn btn-dark" type="submit">Upload &amp; transfer</button>
+            </div>
+        </form>
     </div>
     <div class="table-responsive">
         <table class="sheet-table">

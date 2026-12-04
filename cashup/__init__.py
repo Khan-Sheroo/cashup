@@ -1,5 +1,6 @@
 import json
 import os
+from decimal import Decimal
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -166,6 +167,22 @@ def _ensure_schema(app):
                 db.session.add(Location(name=name, kind=kind, sort_order=order))
                 added = True
         if added:
+            db.session.commit()
+
+        from cashup.models import CostItem, RequisitionLine, StockTakeLine
+        from cashup.recipe_util import set_spirit_ml_count, set_wine_bottle_count
+        catalogue_changed = False
+        for item in CostItem.query.all():
+            old_factor = set_spirit_ml_count(item)
+            if old_factor is not None:
+                catalogue_changed = True
+                for line in StockTakeLine.query.filter_by(item_id=item.id):
+                    line.counted = Decimal(line.counted or 0) * old_factor
+                for line in RequisitionLine.query.filter_by(item_id=item.id):
+                    line.quantity = Decimal(line.quantity or 0) * old_factor
+            if set_wine_bottle_count(item):
+                catalogue_changed = True
+        if catalogue_changed:
             db.session.commit()
 
 

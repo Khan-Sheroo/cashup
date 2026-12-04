@@ -24,12 +24,16 @@
 
     {% include "inventory/_variance_table.html" %}
 
-    {% if take.status == 'confirmed' %}
     <div class="sheet-actions">
+        {% if take.status == 'confirmed' %}
         <form method="POST" action="{{ url_for('inventory.reverse_stocktake', take_id=take.id) }}" onsubmit="return confirm('Undo the stock adjustments from this count and make it editable?');">
             <button class="btn btn-outline-danger btn-sm">Reverse Stock Take</button>
         </form>
+        {% endif %}
+        <form method="POST" action="{{ url_for('inventory.delete_stocktake', take_id=take.id) }}"
+              onsubmit="return confirm('{% if take.status == 'confirmed' %}Delete this stock take and undo the stock adjustments it posted?{% else %}Delete this stock take? Counts will be lost.{% endif %}');">
+            <button class="btn btn-outline-danger btn-sm">Delete Stock Take</button>
+        </form>
     </div>
-    {% endif %}
 </div>
 {% endblock %}

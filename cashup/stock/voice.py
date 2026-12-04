@@ -16,6 +16,7 @@ from urllib import error, request
 
 from dotenv import dotenv_values, load_dotenv
 
+from cashup.recipe_util import is_spirit_category
 from cashup.stock.conversions import canonical_unit
 
 OPENAI_TRANSCRIBE_URL = 'https://api.openai.com/v1/audio/transcriptions'
@@ -892,7 +893,7 @@ def parse_item_transcript(text: str) -> dict:
         'cost_price': cost,
         'sale_price': sale,
         'category': category,
-        'count_unit': 'Bot' if unit == 'ml' else None,
+        'count_unit': 'ml' if is_spirit_category(category) else ('Bot' if unit == 'ml' else None),
         'requires_clarification': bool(missing),
         'message': ('Need ' + ', '.join(missing) + '.') if missing else None,
     }

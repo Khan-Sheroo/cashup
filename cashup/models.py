@@ -334,6 +334,8 @@ class CostItem(db.Model):
         return factor if factor > 0 else Decimal('1')
 
     def count_unit_label(self) -> str:
+        if (self.count_unit or '') == 'Gls':
+            return '125ml Gls'
         if self.count_unit:
             return self.count_unit
         size = Decimal(self.pack_size or 1).normalize()

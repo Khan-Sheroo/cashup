@@ -82,11 +82,10 @@
                             <a href="{{ url_for('voice_stock.voice_count', take_id=take.id) }}" class="btn btn-sm btn-outline-dark">View count</a>
                             {% endif %}
                             <a href="{{ url_for('inventory.variance', take_id=take.id) }}" class="btn btn-sm btn-outline-dark">Variance</a>
-                            {% if take.status == 'draft' %}
-                            <form method="POST" action="{{ url_for('inventory.delete_stocktake', take_id=take.id) }}" onsubmit="return confirm('Delete this stock take?');">
+                            <form method="POST" action="{{ url_for('inventory.delete_stocktake', take_id=take.id) }}"
+                                  onsubmit="return confirm('{% if take.status == 'confirmed' %}Delete this stock take and undo the stock adjustments it posted?{% else %}Delete this stock take? Counts will be lost.{% endif %}');">
                                 <button class="btn btn-sm btn-outline-danger">Delete</button>
                             </form>
-                            {% endif %}
                         </div>
                     </td>
                 </tr>

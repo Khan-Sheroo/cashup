@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Store Room Requisition {{ monday.strftime('%d %b %Y') }}</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { font-family: Arial, Helvetica, sans-serif; color: #111; font-size: 9.5px; margin: 0; padding: 10px; }
+        h1 { font-size: 16px; margin: 0; }
+        .meta { color: #444; margin: 2px 0 6px; }
+        .head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-end; }
+        .write { display: flex; gap: 16px; margin: 4px 0 8px; }
+        .write span { flex: 1; border-bottom: 1px solid #111; padding-bottom: 12px; }
+        table { width: 100%; border-collapse: collapse; }
+        th, td { border: 1px solid #333; padding: 3px 4px; }
+        thead { display: table-header-group; }
+        thead th { background: #e6e6e6; text-transform: uppercase; font-size: 8.5px; }
+        .cat td { background: #d9d9d9; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; }
+        .name { width: 28%; }
+        .unit { width: 8%; text-align: center; }
+        .day { width: 8%; height: 16px; text-align: center; }
+        .date { display: block; font-weight: 400; text-transform: none; color: #555; }
+        .sheet { page-break-after: always; }
+        .sheet:last-child { page-break-after: auto; }
+        .no-print { margin-bottom: 10px; display: flex; gap: 8px; }
+        @media print {
+            @page { size: A4 landscape; margin: 8mm; }
+            .no-print { display: none; }
+            body { padding: 0; }
+            * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        }
+    </style>
+</head>
+<body>
+    <div class="no-print">
+        <button onclick="window.print()">Print / Save as PDF</button>
+        <a href="{{ url_for('inventory.requisitions') }}">Back</a>
+    </div>
+    {% for outlet in pages %}
+    <section class="sheet">
+        <div class="head">
+            <div>
+                <h1>Store Room Requisition → {{ outlet.name if outlet.name != 'Bar' else 'Main Bar' }}</h1>
+                <div class="meta">
+                    From {{ store.name if store else 'Store Room' }} · Week commencing {{ monday.strftime('%A %d %B %Y') }}.
+                    Write the quantity issued each day (count unit). Leave blank if nothing issued.
+                </div>
+            </div>
+            <div class="meta">Date filled: ____ / ____ / ________</div>
+        </div>
+        <div class="write">
+            <span>Issued by:</span>
+            <span>Received by:</span>
+            <span>Checked by:</span>
+        </div>
+        <table>
+            <thead>
+                <tr>
+                    <th class="name">Item</th>
+                    <th class="unit">Unit</th>
+                    {% for label, day in days %}
+                    <th class="day">{{ label }}<span class="date">{{ day.strftime('%d/%m') }}</span></th>
+                    {% endfor %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for group, items in groups %}
+                <tr class="cat"><td colspan="9">{{ group }}</td></tr>
+                {% for row in items %}
+                <tr>
+                    <td class="name">{{ row.name }}</td>
+                    <td class="unit">{{ row.unit }}</td>
+                    {% for _ in days %}<td class="day"></td>{% endfor %}
+                </tr>
+                {% endfor %}
+                {% endfor %}
+                {% for _ in range(4) %}
+                <tr>
+                    <td class="name"></td>
+                    <td class="unit"></td>
+                    {% for _ in days %}<td class="day"></td>{% endfor %}
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </section>
+    {% else %}
+    <p>No outlets found. Add Main Bar, Chill Grill, and Peace Bar in locations.</p>
+    {% endfor %}
+</body>
+</html>

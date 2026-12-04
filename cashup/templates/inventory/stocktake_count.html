@@ -36,24 +36,108 @@
         .count-sheet-box { border: 1px solid #333; padding: 0.6rem 0.75rem; margin-bottom: 1rem; }
         .cat-checks { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; font-size: 0.88rem; }
         .cat-checks label { display: flex; align-items: center; gap: 0.3rem; margin: 0; }
+        .unmatched-box { border: 1px solid #333; padding: 0.7rem 0.8rem; margin-bottom: 1rem; background: #fff8e8; }
+        .unmatched-table .create-check { display: flex; align-items: center; gap: 0.35rem; margin: 0 0 0.25rem; font-weight: 600; white-space: nowrap; }
+        .item-search { position: relative; }
+        .item-search-native {
+            position: absolute; width: 1px; height: 1px; padding: 0; margin: 0; opacity: 0; pointer-events: none;
+        }
+        .item-search-input { border: 1px solid #333; border-radius: 0; padding: 0.2rem 0.35rem; width: 100%; }
+        .item-search-list {
+            position: fixed; z-index: 40; max-height: 16rem; overflow: auto; background: #fff;
+            border: 1px solid #333; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.12);
+        }
+        .item-search-cat {
+            padding: 0.28rem 0.5rem; font-size: 0.72rem; font-weight: 700; text-transform: uppercase;
+            letter-spacing: 0.04em; background: #f1f1f1; color: #333;
+        }
+        .item-search-option {
+            display: block; width: 100%; text-align: left; border: 0; background: #fff;
+            padding: 0.32rem 0.5rem; font-size: 0.88rem;
+        }
+        .item-search-option.is-active, .item-search-option:hover { background: #e7eef8; }
+        .item-search-option.is-selected { font-weight: 700; }
+        .item-search-empty { padding: 0.45rem 0.5rem; color: #666; font-size: 0.85rem; }
     </style>
 
     {% if not locked %}
     <form method="POST" action="{{ url_for('inventory.upload_stocktake', take_id=take.id) }}" enctype="multipart/form-data" class="upload-box">
-        <input type="file" name="file" accept=".xlsx,.xlsm,.csv" required class="form-control form-control-sm" style="border-radius:0;">
+        <input type="file" name="file" accept=".xlsx,.xlsm,.csv,.pdf,.jpg,.jpeg,.png,.webp" required class="form-control form-control-sm" style="border-radius:0;">
         <button type="submit" class="btn btn-dark btn-sm">Upload Counts</button>
-        <span class="small muted">Excel/CSV with "Description" and "Physical Count" columns (your existing sheet works).</span>
+        <span class="small muted">Excel/CSV, or a photo/PDF of the valuation sheet (handwritten closing balance is the count).</span>
     </form>
     {% endif %}
 
     {% set unmatched = take.unmatched_rows() %}
-    {% if unmatched %}
+    {% if unmatched and not locked %}
+    <form method="POST" action="{{ url_for('inventory.resolve_stocktake_unmatched', take_id=take.id) }}" class="unmatched-box">
+        <strong>{{ unmatched|length }} uploaded row{{ 's' if unmatched|length != 1 else '' }} didn't match an item.</strong>
+        <span class="small muted"> Search an existing product, or create a new item. Matches are remembered for the next upload.</span>
+        <div class="table-responsive mt-2">
+            <table class="sheet-table unmatched-table">
+                <thead>
+                    <tr>
+                        <th>Scanned name</th>
+                        <th style="width:12%">Count</th>
+                        <th>Match existing</th>
+                        <th>Or create new</th>
+                        <th style="width:7%">Skip</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in unmatched %}
+                    <tr class="unmatched-row">
+                        <td>
+                            {{ row.description or row.product_name }}
+                            {% if row.size and row.size not in (row.description or '') %}
+                            <span class="muted small">({{ row.size }})</span>
+                            {% endif %}
+                        </td>
+                        <td>
+                            <input type="number" step="any" name="count_{{ loop.index0 }}" class="numeric-input"
+                                   value="{{ row.count }}">
+                        </td>
+                        <td>
+                            <input type="hidden" name="item_{{ loop.index0 }}" class="match-id" value="">
+                            <select class="match-item" data-query="{{ row.product_name or row.description }}">
+                                <option value="">Search item…</option>
+                                {% set ns = namespace(cat=None, open=False) %}
+                                {% for item in catalogue_items %}
+                                    {% if loop.first or item.category != ns.cat %}
+                                        {% if ns.open %}</optgroup>{% endif %}
+                                        {% set ns.cat = item.category %}
+                                        <optgroup label="{{ item.category or 'Uncategorised' }}">
+                                        {% set ns.open = True %}
+                                    {% endif %}
+                                    <option value="{{ item.id }}">{{ item.name }}</option>
+                                {% endfor %}
+                                {% if ns.open %}</optgroup>{% endif %}
+                            </select>
+                        </td>
+                        <td>
+                            <label class="create-check">
+                                <input type="checkbox" name="create_{{ loop.index0 }}" value="1" class="create-toggle">
+                                Create
+                            </label>
+                            <input type="text" name="new_name_{{ loop.index0 }}" class="new-name-input" hidden
+                                   value="{{ row.product_name or row.description }}">
+                        </td>
+                        <td class="col-center">
+                            <input type="checkbox" name="ignore_{{ loop.index0 }}" value="1" title="Dismiss this row">
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="mt-2">
+            <button type="submit" class="btn btn-dark btn-sm">Apply matches</button>
+        </div>
+    </form>
+    {% elif unmatched %}
     <div class="alert alert-warning" style="border-radius:0;">
         <strong>{{ unmatched|length }} uploaded rows didn't match an item.</strong>
-        Add the missing items (or rename them to match), then re-upload — or type these counts in below.
-        <div class="mt-1 small">
-            {% for row in unmatched %}<span class="me-3">{{ row.description }}: <strong>{{ row.count }}</strong></span>{% endfor %}
-        </div>
+        {% for row in unmatched %}<span class="me-3">{{ row.description }}: <strong>{{ row.count }}</strong></span>{% endfor %}
     </div>
     {% endif %}
 
@@ -118,6 +202,10 @@
             <a href="{{ url_for('inventory.stocktakes') }}" class="btn btn-outline-dark">Back</a>
         </div>
     </form>
+    <form method="POST" action="{{ url_for('inventory.delete_stocktake', take_id=take.id) }}" class="mt-2"
+          onsubmit="return confirm('{% if locked %}Delete this stock take and undo the stock adjustments it posted?{% else %}Delete this stock take? The uploaded and typed counts will be lost.{% endif %}');">
+        <button class="btn btn-outline-danger btn-sm">Delete Stock Take</button>
+    </form>
 </div>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
@@ -136,6 +224,190 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     });
     refresh();
+
+    function makeSearchable(select) {
+        if (!select || select.dataset.searchable) return;
+        select.dataset.searchable = '1';
+        const wrap = document.createElement('div');
+        wrap.className = 'item-search';
+        select.parentNode.insertBefore(wrap, select);
+        wrap.appendChild(select);
+        select.classList.add('item-search-native');
+        select.tabIndex = -1;
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'item-search-input';
+        input.placeholder = 'Search item';
+        input.autocomplete = 'off';
+        const list = document.createElement('div');
+        list.className = 'item-search-list';
+        list.hidden = true;
+        wrap.insertBefore(input, select);
+        wrap.appendChild(list);
+        const hidden = select.closest('td') ? select.closest('td').querySelector('.match-id') : null;
+        if (hidden && hidden.name && hidden.name.indexOf('item_') === 0) {
+            input.name = 'query_' + hidden.name.slice(5);
+        }
+        const options = Array.from(select.options).filter(function (option) { return option.value; }).map(function (option) {
+            const group = option.parentElement;
+            return {
+                value: option.value,
+                name: option.textContent,
+                category: group && group.tagName === 'OPTGROUP' ? group.label : ''
+            };
+        });
+        let active = 0;
+        function selectedName() {
+            const option = select.options[select.selectedIndex];
+            return option && option.value ? option.textContent : '';
+        }
+        function place() {
+            const rect = input.getBoundingClientRect();
+            list.style.left = rect.left + 'px';
+            list.style.top = rect.bottom + 'px';
+            list.style.width = Math.max(rect.width, 240) + 'px';
+        }
+        function highlight() {
+            const buttons = Array.from(list.querySelectorAll('.item-search-option'));
+            buttons.forEach(function (button, index) {
+                button.classList.toggle('is-active', index === active);
+            });
+            if (buttons[active]) buttons[active].scrollIntoView({ block: 'nearest' });
+        }
+        function render(query) {
+            const needle = (query || '').trim().toLowerCase();
+            const matches = options.filter(function (item) {
+                return !needle || item.name.toLowerCase().indexOf(needle) !== -1
+                    || item.category.toLowerCase().indexOf(needle) !== -1;
+            }).slice(0, 80);
+            list.innerHTML = '';
+            if (!matches.length) {
+                const empty = document.createElement('div');
+                empty.className = 'item-search-empty';
+                empty.textContent = 'No matching items';
+                list.appendChild(empty);
+                active = -1;
+                return;
+            }
+            const selected = matches.findIndex(function (item) { return item.value === select.value; });
+            active = selected >= 0 ? selected : 0;
+            let category = null;
+            matches.forEach(function (item, index) {
+                if (item.category !== category) {
+                    category = item.category;
+                    const head = document.createElement('div');
+                    head.className = 'item-search-cat';
+                    head.textContent = category || 'Uncategorised';
+                    list.appendChild(head);
+                }
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'item-search-option' + (item.value === select.value ? ' is-selected' : '');
+                button.textContent = item.name;
+                button.dataset.value = item.value;
+                button.addEventListener('mousedown', function (event) {
+                    event.preventDefault();
+                    choose(item.value);
+                });
+                list.appendChild(button);
+                if (index === active) button.classList.add('is-active');
+            });
+        }
+        function openList() {
+            document.querySelectorAll('.item-search-list').forEach(function (other) {
+                if (other !== list) other.hidden = true;
+            });
+            render(input.value === selectedName() ? '' : input.value);
+            place();
+            list.hidden = false;
+        }
+        function closeList() {
+            list.hidden = true;
+            if (select.value) input.value = selectedName();
+        }
+        function choose(value) {
+            select.value = value;
+            if (hidden) hidden.value = value || '';
+            input.value = selectedName();
+            list.hidden = true;
+            const row = select.closest('.unmatched-row');
+            if (row) {
+                const create = row.querySelector('.create-toggle');
+                const nameInput = row.querySelector('.new-name-input');
+                if (create) create.checked = false;
+                if (nameInput) nameInput.hidden = true;
+            }
+        }
+        function syncFromText() {
+            const needle = input.value.trim().toLowerCase();
+            if (!needle) return;
+            const exact = options.find(function (item) { return item.name.toLowerCase() === needle; });
+            const unique = options.filter(function (item) {
+                return item.name.toLowerCase().indexOf(needle) !== -1;
+            });
+            if (exact) choose(exact.value);
+            else if (unique.length === 1) choose(unique[0].value);
+        }
+        input.addEventListener('focus', function () { input.select(); openList(); });
+        input.addEventListener('input', function () {
+            if (select.value && input.value !== selectedName()) {
+                select.value = '';
+                if (hidden) hidden.value = '';
+            }
+            openList();
+        });
+        input.addEventListener('blur', function () { setTimeout(closeList, 150); });
+        input.addEventListener('keydown', function (event) {
+            const buttons = Array.from(list.querySelectorAll('.item-search-option'));
+            if (event.key === 'ArrowDown') {
+                event.preventDefault();
+                if (list.hidden) openList();
+                active = Math.min(active + 1, buttons.length - 1);
+                highlight();
+            } else if (event.key === 'ArrowUp') {
+                event.preventDefault();
+                active = Math.max(active - 1, 0);
+                highlight();
+            } else if (event.key === 'Enter') {
+                event.preventDefault();
+                const button = buttons[active] || buttons[0];
+                if (button) choose(button.dataset.value);
+            } else if (event.key === 'Escape') {
+                closeList();
+            }
+        });
+        window.addEventListener('scroll', function () { if (!list.hidden) place(); }, true);
+        window.addEventListener('resize', function () { if (!list.hidden) place(); });
+        input.value = select.dataset.query || selectedName();
+        select._syncFromText = syncFromText;
+    }
+
+    document.querySelectorAll('select.match-item').forEach(makeSearchable);
+    document.querySelectorAll('.unmatched-row').forEach(function (row) {
+        const create = row.querySelector('.create-toggle');
+        const nameInput = row.querySelector('.new-name-input');
+        if (!create || !nameInput) return;
+        create.addEventListener('change', function () {
+            nameInput.hidden = !create.checked;
+            if (create.checked) {
+                const select = row.querySelector('select.match-item');
+                const search = row.querySelector('.item-search-input');
+                const hidden = row.querySelector('.match-id');
+                if (select) select.value = '';
+                if (hidden) hidden.value = '';
+                if (search && select) search.value = '';
+                nameInput.focus();
+            }
+        });
+    });
+    const matchForm = document.querySelector('form.unmatched-box');
+    if (matchForm) {
+        matchForm.addEventListener('submit', function () {
+            document.querySelectorAll('select.match-item').forEach(function (select) {
+                if (select._syncFromText) select._syncFromText();
+            });
+        });
+    }
 });
 </script>
 {% endblock %}

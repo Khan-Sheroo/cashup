@@ -10,6 +10,7 @@ from cashup.models import (
     Staff, StaffDocument, StaffFolder, CashUp, CardMachineBatch, WaiterTip, AppSettings, DailySummary,
     Referral, ReferralEstablishment,
 )
+from cashup.cashup_import import assign_cashup_fields, parse_cashup_notebook
 from cashup.settings_util import (
     CURRENCIES,
     EUR_TO_SCR,
@@ -558,6 +559,73 @@ def parse_batch_total(raw):
     return total.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
 
+def apply_mapped_cashup(mapped: dict) -> tuple[int, list[str]]:
+    """Write parsed notebook rows onto draft cash-ups and card batches for that date."""
+    entry_date = mapped['date']
+    settings = AppSettings.get_or_create()
+    skipped = []
+    saved = 0
+    for row in mapped.get('rows') or []:
+        staff_id = row.get('staff_id')
+        if not staff_id:
+            skipped.append(row.get('outlet') or 'Unknown outlet')
+            continue
+        submitted = CashUp.query.filter_by(
+            date=entry_date, staff_id=staff_id, submitted=True,
+        ).first()
+        if submitted:
+            skipped.append(f'{row.get("staff_name")} (already submitted)')
+            continue
+        turnover = Decimal(row['turnover'])
+        cash_scr = Decimal(row['cash_scr'])
+        cash_usd = Decimal(row['cash_usd'])
+        cash_eur = Decimal(row['cash_eur'])
+        credit_card = Decimal(row['credit_card'])
+        credit_sale = Decimal(row['credit_sale'])
+        cash_total = cash_total_in_scr(cash_scr, cash_usd, cash_eur)
+        tip_amount, tip_outs = calculate_tip_breakdown(
+            turnover, cash_total, credit_card, settings.tip_out_basis,
+            settings.tip_rules, credit_sale=credit_sale,
+        )
+        cc_commission, combined_tips = tip_outs_to_legacy(tip_outs)
+        cashup = CashUp.query.filter_by(
+            date=entry_date, staff_id=staff_id, submitted=False,
+        ).first()
+        if cashup is None:
+            cashup = CashUp(staff_id=staff_id, date=entry_date, submitted=False)
+            db.session.add(cashup)
+        cashup.turnover = turnover
+        cashup.cash_scr = cash_scr
+        cashup.cash_usd = cash_usd
+        cashup.cash_eur = cash_eur
+        cashup.cash_total = cash_total
+        cashup.credit_card_total = credit_card
+        cashup.credit_sale = credit_sale
+        cashup.tip_amount = tip_amount
+        cashup.cc_commission = cc_commission
+        cashup.combined_tips = combined_tips
+        cashup.set_tip_outs(tip_outs_as_float_dict(tip_outs))
+        saved += 1
+    for terminal_id, total in (mapped.get('batches') or {}).items():
+        batch = CardMachineBatch.query.filter_by(date=entry_date, terminal_id=terminal_id).first()
+        if batch is None:
+            db.session.add(CardMachineBatch(
+                date=entry_date, terminal_id=terminal_id, batch_total=total,
+            ))
+        else:
+            batch.batch_total = total
+    note = mapped.get('notes') or ''
+    if note:
+        summary = DailySummary.query.filter_by(date=entry_date).first()
+        if summary is None:
+            summary = DailySummary(date=entry_date)
+            db.session.add(summary)
+        if not (summary.manager_note or '').strip():
+            summary.manager_note = note
+    db.session.commit()
+    return saved, skipped
+
+
 def persist_cashup_drafts(form):
     """Save draft cash-ups and card machine batches from form data.
     
@@ -995,6 +1063,49 @@ def turnover_trend():
     })
 
 
+@cashup_bp.route('/upload-notebook', methods=['POST'])
+def upload_notebook():
+    """Read a scanned cash-up notebook and fill draft rows for that date."""
+    uploaded = request.files.get('notebook')
+    fallback_date = request.form.get('entry_date') or request.args.get('date')
+    if not uploaded or not uploaded.filename:
+        flash('Choose a photo or PDF of the cash-up notebook.', 'error')
+        return redirect(url_for('cashup.new_cashup', date=fallback_date))
+    try:
+        parsed = parse_cashup_notebook(uploaded)
+        staff = Staff.query.filter_by(active=True).all()
+        mapped = assign_cashup_fields(parsed, staff, CARD_MACHINE_TERMINALS)
+    except ValueError as exc:
+        flash(str(exc), 'error')
+        return redirect(url_for('cashup.new_cashup', date=fallback_date))
+    entry_date = mapped.get('date')
+    if entry_date is None and fallback_date:
+        try:
+            entry_date = datetime.strptime(fallback_date, '%Y-%m-%d').date()
+        except ValueError:
+            entry_date = None
+    if entry_date is None:
+        flash('Could not read the date from the notebook.', 'error')
+        return redirect(url_for('cashup.new_cashup', date=fallback_date))
+    mapped['date'] = entry_date
+    saved, skipped = apply_mapped_cashup(mapped)
+    flash(
+        f'Read {saved} cash-up row{"s" if saved != 1 else ""} from the notebook for '
+        f'{entry_date.strftime("%d %b %Y")}. Check the figures, then save.',
+        'success' if saved else 'warning',
+    )
+    if mapped.get('unmatched'):
+        flash('No staff match for: ' + ', '.join(mapped['unmatched']), 'warning')
+    if mapped.get('unknown_terminals'):
+        unknown = ', '.join(
+            f'{row["id"]} ({row["total"]})' for row in mapped['unknown_terminals']
+        )
+        flash('Terminal not on the cash-up sheet: ' + unknown, 'warning')
+    for item in skipped:
+        flash(f'Skipped {item}', 'warning')
+    return redirect(url_for('cashup.new_cashup', date=entry_date.isoformat()))
+
+
 @cashup_bp.route('/new', methods=['GET', 'POST'])
 def new_cashup():
     """Capture new cash-ups"""
@@ -1252,6 +1363,116 @@ def history_print():
     )
     history = build_submitted_history(start, end)
     return render_template('cashup/history_print.html', history=history)
+
+
+BEACH_BED_RATE = Decimal('350')
+
+
+def beach_bed_bounds(month_raw='', start_raw='', end_raw=''):
+    """Month picker wins when no custom dates are sent. Defaults to the current month."""
+    today = date.today()
+    if month_raw and not (start_raw or end_raw):
+        try:
+            year, month = [int(part) for part in month_raw.split('-', 1)]
+            start = date(year, month, 1)
+            end = date(year, month, calendar.monthrange(year, month)[1])
+            return start, end, f'{year:04d}-{month:02d}'
+        except (TypeError, ValueError):
+            pass
+    if start_raw or end_raw:
+        def _parse(raw, fallback):
+            try:
+                return datetime.strptime(raw, '%Y-%m-%d').date()
+            except (TypeError, ValueError):
+                return fallback
+        start = _parse(start_raw, date(today.year, today.month, 1))
+        end = _parse(end_raw, today)
+        if end < start:
+            start, end = end, start
+        if (end - start).days > 366:
+            end = start + timedelta(days=366)
+        return start, end, f'{start.year:04d}-{start.month:02d}'
+    start = date(today.year, today.month, 1)
+    end = date(today.year, today.month, calendar.monthrange(today.year, today.month)[1])
+    return start, end, f'{today.year:04d}-{today.month:02d}'
+
+
+def build_beach_bed_report(start, end):
+    """Daily Beach Bed turnover and bed count (turnover / 350 SCR)."""
+    staff_rows = [
+        staff for staff in Staff.query.order_by(Staff.name).all()
+        if 'beach' in staff.name.lower() and 'bed' in staff.name.lower()
+    ]
+    staff_ids = [staff.id for staff in staff_rows]
+    by_date = {}
+    if staff_ids:
+        rows = CashUp.query.filter(
+            CashUp.submitted.is_(True),
+            CashUp.staff_id.in_(staff_ids),
+            CashUp.date >= start,
+            CashUp.date <= end,
+        ).all()
+        for row in rows:
+            by_date[row.date] = by_date.get(row.date, Decimal('0')) + Decimal(str(row.turnover or 0))
+
+    days = []
+    total_turnover = Decimal('0')
+    total_beds = Decimal('0')
+    cursor = start
+    while cursor <= end:
+        turnover = by_date.get(cursor, Decimal('0')).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        beds = (turnover / BEACH_BED_RATE).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        days.append({
+            'date': cursor,
+            'turnover': turnover,
+            'beds': beds,
+            'has_count': cursor in by_date,
+        })
+        total_turnover += turnover
+        total_beds += beds
+        cursor += timedelta(days=1)
+
+    return {
+        'start': start,
+        'end': end,
+        'rate': BEACH_BED_RATE,
+        'staff_names': [staff.name for staff in staff_rows],
+        'days': days,
+        'total_turnover': total_turnover.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
+        'total_beds': total_beds.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP),
+        'counted_days': sum(1 for day in days if day['has_count']),
+    }
+
+
+@cashup_bp.route('/beach-beds')
+def beach_beds():
+    """Beach bed counts from submitted cash-ups: turnover divided by 350 SCR."""
+    start, end, month = beach_bed_bounds(
+        request.args.get('month', ''),
+        request.args.get('start', ''),
+        request.args.get('end', ''),
+    )
+    report = build_beach_bed_report(start, end)
+    return render_template(
+        'cashup/beach_beds.html',
+        report=report,
+        month=month,
+    )
+
+
+@cashup_bp.route('/beach-beds/print')
+def beach_beds_print():
+    start, end, month = beach_bed_bounds(
+        request.args.get('month', ''),
+        request.args.get('start', ''),
+        request.args.get('end', ''),
+    )
+    report = build_beach_bed_report(start, end)
+    return render_template(
+        'cashup/beach_beds_print.html',
+        report=report,
+        month=month,
+    )
 
 
 @cashup_bp.route('/waiter-slips')

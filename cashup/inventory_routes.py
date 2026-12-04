@@ -16,20 +16,27 @@ from werkzeug.utils import secure_filename
 
 from cashup import db
 from cashup.inventory_import import (
-    normalize_name, parse_invoice_csv, parse_item_sales_pdf, parse_purchase_order_pdf,
-    parse_sales_csv, parse_stock_take_file, suggest_match, to_dec,
+    _eval_count, normalize_name, parse_invoice_csv, parse_item_sales_pdf,
+    parse_purchase_order_pdf, parse_requisition_week_file, parse_sales_csv,
+    parse_stock_take_file, suggest_match, to_dec,
+)
+from cashup.requisition_sheet import (
+    WEEK_DAYS, WEEK_LABELS, outlet_label, requisition_outlets, resolve_sheet_items,
+    week_dates, week_monday,
 )
 from cashup.inventory_util import last_movement_dates, on_hand_map, period_summary, explode_recipe
 from cashup.category_rules import guess_category
 from cashup.recipe_routes import _matching_category, category_suggestions
 from cashup.recipe_util import (
     INVOICE_QTY_UNIT_VALUES, INVOICE_QTY_UNITS, SPIRIT_BOTTLE_ML, SPIRIT_CASE_SIZES,
-    SPIRIT_CATEGORIES, case_bottles, is_spirit_category, unit_conversion,
+    SPIRIT_CATEGORIES, case_bottles, is_spirit_category, set_spirit_ml_count,
+    set_wine_bottle_count,
+    unit_conversion,
 )
 from cashup.models import (
-    MOVEMENT_KINDS, CostItem, Invoice, InvoiceLine, Location, PosItemAlias, ProductionLine,
-    ProductionRun, Recipe, RecipeLine, Requisition, RequisitionLine, SalesImport, SalesLine,
-    StockMovement, StockTake, StockTakeLine, Supplier, SupplierItemAlias,
+    MOVEMENT_KINDS, CostItem, CostItemAlias, Invoice, InvoiceLine, Location, PosItemAlias,
+    ProductionLine, ProductionRun, Recipe, RecipeLine, Requisition, RequisitionLine,
+    SalesImport, SalesLine, StockMovement, StockTake, StockTakeLine, Supplier, SupplierItemAlias,
 )
 from cashup.production import batch_usage, delete_production, post_production
 
@@ -523,7 +530,7 @@ def _item_for_unmatched_line(line):
     cost_price = _line_price_per_qty(line) * pack_size / (
         unit_conversion(line.qty_unit, unit) or Decimal('1'))
     if is_spirit_category(category) and (line.qty_unit or 'unit') == 'unit':
-        unit, pack_size, count_unit = 'ml', SPIRIT_BOTTLE_ML, 'Bot'
+        unit, pack_size, count_unit = 'ml', SPIRIT_BOTTLE_ML, 'ml'
         cost_price = _line_price_per_qty(line) / case_bottles(line.description)
     item = CostItem(
         name=name,
@@ -531,7 +538,11 @@ def _item_for_unmatched_line(line):
         pack_size=pack_size,
         cost_price=cost_price,
         count_unit=count_unit,
-        count_factor=pack_size if count_unit == 'Bot' else None,
+        count_factor=(
+            Decimal('1') if count_unit == 'ml'
+            else pack_size if count_unit == 'Bot'
+            else None
+        ),
         category=category,
         active=True,
     )
@@ -740,7 +751,12 @@ def _render_requisition_form(req=None):
 @inventory_bp.route('/requisitions')
 def requisitions():
     rows = Requisition.query.order_by(Requisition.req_date.desc(), Requisition.id.desc()).all()
-    return render_template('inventory/requisitions.html', requisitions=rows)
+    return render_template(
+        'inventory/requisitions.html',
+        requisitions=rows,
+        outlets=requisition_outlets(),
+        monday=week_monday(date.today()),
+    )
 
 
 @inventory_bp.route('/requisitions/new', methods=['GET', 'POST'])
@@ -810,6 +826,127 @@ def delete_requisition(req_id):
     db.session.delete(req)
     db.session.commit()
     flash('Requisition deleted and stock moved back', 'success')
+    return redirect(url_for('inventory.requisitions'))
+
+
+def _match_requisition_outlet(label: str, fallback: Location | None = None) -> Location | None:
+    key = normalize_name(label)
+    outlets = requisition_outlets()
+    if 'chill' in key or 'grill' in key:
+        return next((loc for loc in outlets if 'chill' in loc.name.lower()), fallback)
+    if 'peace' in key:
+        return next((loc for loc in outlets if 'peace' in loc.name.lower()), fallback)
+    if 'main' in key or key in ('bar', 'main bar'):
+        return next((loc for loc in outlets if loc.name.lower() == 'bar'), fallback)
+    return fallback
+
+
+@inventory_bp.route('/requisitions/week')
+def print_requisition_week():
+    """Blank weekly Store Room issue sheet: one row per item, Mon–Sun quantity boxes."""
+    store = Location.store()
+    outlets = requisition_outlets()
+    outlet = Location.query.get(_parse_int(request.args.get('to'))) or (outlets[0] if outlets else None)
+    monday = week_monday(_parse_date(request.args.get('week'), date.today()))
+    all_outlets = request.args.get('all') == '1'
+    pages = outlets if all_outlets else ([outlet] if outlet else [])
+    return render_template(
+        'inventory/requisition_week_print.html',
+        store=store,
+        pages=pages,
+        monday=monday,
+        days=list(zip(WEEK_LABELS, week_dates(monday))),
+        groups=_grouped_sheet_items(),
+        today=date.today(),
+    )
+
+
+def _grouped_sheet_items() -> list[tuple[str, list[dict]]]:
+    grouped: list[tuple[str, list[dict]]] = []
+    current = None
+    bucket: list[dict] = []
+    for row in resolve_sheet_items():
+        if row['group'] != current:
+            if bucket:
+                grouped.append((current, bucket))
+            current = row['group']
+            bucket = []
+        bucket.append(row)
+    if bucket:
+        grouped.append((current, bucket))
+    return grouped
+
+
+@inventory_bp.route('/requisitions/week/upload', methods=['POST'])
+def upload_requisition_week():
+    store = Location.store()
+    if store is None:
+        flash('Add a Store Room location first', 'error')
+        return redirect(url_for('inventory.requisitions'))
+    upload = request.files.get('file')
+    if not upload or not upload.filename:
+        flash('Choose a photo or PDF of the weekly requisition', 'error')
+        return redirect(url_for('inventory.requisitions'))
+    chosen = Location.query.get(_parse_int(request.form.get('to_location_id')))
+    monday = week_monday(_parse_date(request.form.get('week'), date.today()))
+    try:
+        parsed = parse_requisition_week_file(upload)
+    except Exception as exc:  # noqa: BLE001
+        flash(f'Could not read requisition: {exc}', 'error')
+        return redirect(url_for('inventory.requisitions'))
+    outlet = _match_requisition_outlet(parsed.get('outlet') or '', chosen)
+    if outlet is None:
+        flash('Choose the outlet this sheet was issued to (Main Bar, Chill Grill, or Peace Bar)', 'error')
+        return redirect(url_for('inventory.requisitions'))
+    scanned_monday = _parse_date(parsed.get('week_start'), None)
+    if scanned_monday:
+        monday = week_monday(scanned_monday)
+    dates = week_dates(monday)
+    candidates = _stocktake_match_candidates()
+    unmatched = []
+    per_day: dict[date, list] = {day: [] for day in dates}
+    for row in parsed.get('rows') or []:
+        name = (row.get('name') or '').strip()
+        item_id = suggest_match(name, candidates, cutoff=0.78)
+        item = CostItem.query.get(item_id) if item_id else None
+        if item is None:
+            unmatched.append(name)
+            continue
+        for idx, day_key in enumerate(WEEK_DAYS):
+            qty = _eval_count(row.get(day_key))
+            if qty is None or qty <= 0:
+                continue
+            per_day[dates[idx]].append((item, qty))
+            _remember_scan_name(item, name)
+    created = []
+    for req_date, lines in per_day.items():
+        if not lines:
+            continue
+        combined: dict[int, object] = {}
+        for item, qty in lines:
+            combined[item.id] = (item, (combined[item.id][1] if item.id in combined else ZERO) + qty)
+        req = Requisition(
+            reference=f'{outlet_label(outlet)[:2].upper()}-{req_date:%d%m}',
+            req_date=req_date,
+            from_location_id=store.id,
+            to_location_id=outlet.id,
+            note=f'Weekly sheet week of {monday:%d/%m/%Y}',
+        )
+        db.session.add(req)
+        _replace_requisition_stock(req, store, outlet, list(combined.values()))
+        created.append(req)
+    db.session.commit()
+    if created:
+        flash(
+            f'Issued {len(created)} day{"s" if len(created) != 1 else ""} '
+            f'from {store.name} to {outlet_label(outlet)} '
+            f'({sum(len(req.lines) for req in created)} lines).',
+            'success',
+        )
+    else:
+        flash('No handwritten quantities could be matched to items', 'warning')
+    if unmatched:
+        flash('Not matched: ' + ', '.join(unmatched[:12]) + ('…' if len(unmatched) > 12 else ''), 'warning')
     return redirect(url_for('inventory.requisitions'))
 
 
@@ -980,7 +1117,9 @@ def _item_for_unmapped_sale(line):
                     category=category, active=True)
     if is_spirit_category(category):
         item.unit, item.pack_size = 'ml', SPIRIT_BOTTLE_ML
-        item.count_unit, item.count_factor = 'Bot', SPIRIT_BOTTLE_ML
+        item.count_unit, item.count_factor = 'ml', Decimal('1')
+    set_spirit_ml_count(item)
+    set_wine_bottle_count(item)
     db.session.add(item)
     db.session.flush()
     return item, True
@@ -1227,7 +1366,8 @@ def count_stocktake(take_id):
                               key=lambda c: (c == '', c.lower()))
     return render_template('inventory/stocktake_count.html', take=take,
                            items=_count_items(take, show_all), counts=counts, show_all=show_all,
-                           sheet_categories=sheet_categories)
+                           sheet_categories=sheet_categories,
+                           catalogue_items=_items_sorted())
 
 
 def _confirm_stocktake(take):
@@ -1266,23 +1406,23 @@ def upload_stocktake(take_id):
         flash(f'Could not read stock take: {exc}', 'error')
         return redirect(url_for('inventory.count_stocktake', take_id=take.id))
 
-    candidates = {normalize_name(i.name): i.id for i in CostItem.query.all()}
+    candidates = _stocktake_match_candidates()
     existing = {line.item_id: line for line in take.lines}
     unmatched = []
     applied = 0
     for row in rows:
         item_id = row['item_id'] if row['item_id'] and CostItem.query.get(row['item_id']) else None
         if item_id is None:
-            item_id = suggest_match(row['description'], candidates, cutoff=0.85)
+            item_id = _match_stocktake_row(row, candidates)
         if item_id is None:
-            unmatched.append({'description': row['description'], 'count': str(row['count'])})
+            unmatched.append({
+                'description': row.get('description') or '',
+                'product_name': row.get('product_name') or '',
+                'size': row.get('size') or '',
+                'count': str(row['count']),
+            })
             continue
-        line = existing.get(item_id)
-        if line is None:
-            line = StockTakeLine(item_id=item_id)
-            take.lines.append(line)
-            existing[item_id] = line
-        line.counted = row['count']
+        _set_stocktake_count(take, existing, item_id, row['count'])
         applied += 1
     take.unmatched_json = json.dumps(unmatched) if unmatched else None
     db.session.commit()
@@ -1290,6 +1430,126 @@ def upload_stocktake(take_id):
     if unmatched:
         msg += f' — {len(unmatched)} rows did not match an item (listed below)'
     flash(msg, 'warning' if unmatched else 'success')
+    return redirect(url_for('inventory.count_stocktake', take_id=take.id))
+
+
+def _stocktake_match_candidates() -> dict[str, int]:
+    candidates = {normalize_name(i.name): i.id for i in CostItem.query.filter_by(active=True).all()}
+    for alias in CostItemAlias.query.all():
+        candidates.setdefault(alias.alias_key, alias.item_id)
+    return candidates
+
+
+def _match_stocktake_row(row: dict, candidates: dict[str, int]) -> int | None:
+    name = (row.get('product_name') or '').strip()
+    size = (row.get('size') or '').strip()
+    description = (row.get('description') or '').strip()
+    for label in (f'{name} {size}'.strip(), name, description):
+        if not label:
+            continue
+        item_id = suggest_match(label, candidates, cutoff=0.8)
+        if item_id:
+            return item_id
+    return None
+
+
+def _set_stocktake_count(take, existing: dict, item_id: int, count) -> None:
+    value = to_dec(count)
+    if value is None:
+        return
+    line = existing.get(item_id)
+    if line is None:
+        line = StockTakeLine(item_id=item_id, input_method='upload')
+        take.lines.append(line)
+        existing[item_id] = line
+    line.counted = value
+
+
+def _remember_scan_name(item: CostItem, scanned: str) -> None:
+    alias = (scanned or '').strip()[:200]
+    key = normalize_name(alias)
+    if not key or key == normalize_name(item.name):
+        return
+    if CostItemAlias.query.filter_by(alias_key=key).first() is not None:
+        return
+    item.voice_aliases.append(CostItemAlias(alias=alias, alias_key=key))
+
+
+def _create_item_from_scan(name: str, size: str) -> tuple[CostItem, bool]:
+    name = (name or 'Item').strip()[:200] or 'Item'
+    existing = CostItem.query.filter(db.func.lower(CostItem.name) == name.lower()).first()
+    if existing is not None:
+        return existing, False
+    category = _matching_category(guess_category(name))
+    item = CostItem(
+        name=name,
+        unit='each',
+        pack_size=Decimal('1'),
+        cost_price=ZERO,
+        category=category,
+        active=True,
+    )
+    size_key = normalize_name(size)
+    if 'ml' in size_key or size_key in ('l', 'lt', 'ltr'):
+        item.unit = 'ml'
+        item.pack_size = SPIRIT_BOTTLE_ML if is_spirit_category(category) else Decimal('1')
+        item.count_unit = 'ml'
+        item.count_factor = Decimal('1')
+    set_spirit_ml_count(item)
+    set_wine_bottle_count(item)
+    db.session.add(item)
+    db.session.flush()
+    return item, True
+
+
+@inventory_bp.route('/stocktakes/<int:take_id>/resolve-unmatched', methods=['POST'])
+def resolve_stocktake_unmatched(take_id):
+    take = StockTake.query.get_or_404(take_id)
+    if take.status == 'confirmed':
+        flash('Stock take is confirmed — reverse it first', 'error')
+        return redirect(url_for('inventory.count_stocktake', take_id=take.id))
+    remaining = []
+    matched = 0
+    created = 0
+    ignored = 0
+    existing = {line.item_id: line for line in take.lines}
+    candidates = _stocktake_match_candidates()
+    rows = take.unmatched_rows()
+    for idx, row in enumerate(rows):
+        if request.form.get(f'ignore_{idx}'):
+            ignored += 1
+            continue
+        count = to_dec(request.form.get(f'count_{idx}'), to_dec(row.get('count')))
+        scanned = (row.get('description') or row.get('product_name') or '').strip()
+        item_id = _parse_int(request.form.get(f'item_{idx}'))
+        query = (request.form.get(f'query_{idx}') or '').strip()
+        create = request.form.get(f'create_{idx}')
+        item = CostItem.query.get(item_id) if item_id else None
+        if item is None and query:
+            item_id = suggest_match(query, candidates, cutoff=0.72)
+            item = CostItem.query.get(item_id) if item_id else None
+        if item is None and create:
+            new_name = (request.form.get(f'new_name_{idx}') or scanned or query).strip()
+            item, is_new = _create_item_from_scan(new_name, row.get('size') or '')
+            if is_new:
+                created += 1
+        if item is None:
+            remaining.append(row)
+            continue
+        _remember_scan_name(item, scanned)
+        _set_stocktake_count(take, existing, item.id, count)
+        matched += 1
+    take.unmatched_json = json.dumps(remaining) if remaining else None
+    db.session.commit()
+    parts = []
+    if matched:
+        parts.append(f'applied {matched} count{"s" if matched != 1 else ""}')
+    if created:
+        parts.append(f'created {created} item{"s" if created != 1 else ""}')
+    if ignored:
+        parts.append(f'dismissed {ignored}')
+    flash('Unmatched rows: ' + ', '.join(parts) if parts else 'No unmatched rows were changed',
+          'success' if parts else 'info')
     return redirect(url_for('inventory.count_stocktake', take_id=take.id))
 
 
@@ -1395,8 +1655,14 @@ def reverse_stocktake(take_id):
 def delete_stocktake(take_id):
     take = StockTake.query.get_or_404(take_id)
     if take.status == 'confirmed':
-        flash('Reverse the stock take before deleting it', 'error')
-        return redirect(url_for('inventory.variance', take_id=take.id))
+        later = StockTake.query.filter(
+            StockTake.location_id == take.location_id, StockTake.status == 'confirmed',
+            StockTake.count_date > take.count_date,
+        ).first()
+        if later:
+            flash('A later stock take for this location is confirmed — reverse or delete that one first', 'error')
+            return redirect(url_for('inventory.variance', take_id=take.id))
+        StockMovement.query.filter_by(stock_take_id=take.id).delete()
     db.session.delete(take)
     db.session.commit()
     flash('Stock take deleted', 'success')

@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Beach Beds {{ report.start.isoformat() }} to {{ report.end.isoformat() }}</title>
+    <style>
+        * { box-sizing: border-box; }
+        html, body {
+            margin: 0;
+            padding: 0;
+            background: #e9ecef;
+            color: #111;
+            font-family: Calibri, "Segoe UI", Arial, sans-serif;
+        }
+        .float-controls {
+            position: fixed;
+            top: 12px;
+            right: 12px;
+            z-index: 1000;
+            display: flex;
+            gap: 0.4rem;
+        }
+        .btn {
+            display: inline-block;
+            padding: 0.4rem 0.85rem;
+            border: 1px solid #333;
+            background: #fff;
+            color: #111;
+            text-decoration: none;
+            font-size: 0.85rem;
+            cursor: pointer;
+            font-family: Calibri, "Segoe UI", Arial, sans-serif;
+        }
+        .btn-primary { background: #1F4E79; color: #fff; border-color: #1F4E79; }
+        .print-sheet {
+            max-width: 210mm;
+            margin: 1rem auto 2rem;
+            background: #fff;
+            padding: 10mm;
+            box-shadow: 0 0 0 1px #ccc;
+        }
+        .sheet-title { font-size: 16px; font-weight: 700; margin: 0; }
+        .sheet-meta { color: #555; font-size: 12px; margin: 0 0 8px; }
+        table.xl { width: 100%; border-collapse: collapse; font-size: 11px; }
+        table.xl th, table.xl td { border: 1px solid #BFBFBF; padding: 3px 6px; }
+        table.xl thead th { background: #1F4E79; color: #fff; font-weight: 700; border-color: #1F4E79; }
+        table.xl .num { text-align: right; font-variant-numeric: tabular-nums; }
+        table.xl tfoot th, table.xl tfoot td { font-weight: 700; background: #D6DCE4; }
+        table.xl .empty { color: #888; }
+        @media print {
+            @page { size: A4 portrait; margin: 10mm; }
+            html, body { background: #fff !important; }
+            .no-print, .float-controls { display: none !important; }
+            .print-sheet { margin: 0; padding: 0; box-shadow: none; max-width: none; }
+            table.xl thead th {
+                -webkit-print-color-adjust: exact;
+                print-color-adjust: exact;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="float-controls no-print">
+        <a class="btn" href="{{ url_for('cashup.beach_beds', start=report.start.isoformat(), end=report.end.isoformat()) }}">Back</a>
+        <button type="button" class="btn btn-primary" id="printBtn">Print / Save PDF</button>
+    </div>
+    <div class="print-sheet">
+        <p class="sheet-title">Beach Beds</p>
+        <p class="sheet-meta">
+            {{ report.start.strftime('%d %b %Y') }} – {{ report.end.strftime('%d %b %Y') }}.
+            Each bed is {{ report.rate }} SCR. Beds = turnover ÷ {{ report.rate }}.
+            {% if report.staff_names %}Source: {{ report.staff_names|join(', ') }}.{% endif %}
+        </p>
+        {% if report.staff_names %}
+        <table class="xl">
+            <thead>
+                <tr>
+                    <th>Date</th>
+                    <th>Turnover (SCR)</th>
+                    <th>Beds</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for day in report.days %}
+                <tr class="{{ '' if day.has_count else 'empty' }}">
+                    <td>{{ day.date.strftime('%A %d %b %Y') }}</td>
+                    <td class="num">{{ "{:,.2f}".format(day.turnover) }}</td>
+                    <td class="num">{{ day.beds|qty }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+            <tfoot>
+                <tr>
+                    <th>Total</th>
+                    <th class="num">{{ "{:,.2f}".format(report.total_turnover) }}</th>
+                    <th class="num">{{ report.total_beds|qty }}</th>
+                </tr>
+            </tfoot>
+        </table>
+        {% else %}
+        <p>No Beach Bed cash-up user found.</p>
+        {% endif %}
+    </div>
+    <script>
+        document.getElementById('printBtn').addEventListener('click', function () {
+            window.print();
+        });
+        window.addEventListener('load', function () {
+            setTimeout(function () { window.print(); }, 150);
+        });
+    </script>
+</body>
+</html>

@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+
+{% block title %}Beach Beds - CashUp{% endblock %}
+
+{% block extra_css %}
+<style>
+    .work-sheet {
+        background: #fff;
+        color: #111;
+        padding: 1.5rem;
+        border: 1px solid #333;
+        max-width: 52rem;
+    }
+    .work-sheet h1 { font-size: 1.5rem; margin: 0; }
+    .sheet-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 0.5rem; }
+    .sheet-heading .btn { border-radius: 0; }
+    .work-sheet .sheet-meta { color: #555; margin-bottom: 1rem; }
+    .range-forms { display: flex; flex-wrap: wrap; gap: 1rem 1.5rem; align-items: flex-end; margin-bottom: 1rem; }
+    .range-forms form { display: flex; flex-wrap: wrap; gap: 0.4rem 0.6rem; align-items: center; }
+    .range-forms label { font-weight: 700; margin: 0; font-size: 0.85rem; }
+    .range-forms input { border: 1px solid #333; border-radius: 0; padding: 0.25rem 0.4rem; }
+    .bed-table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+    .bed-table th, .bed-table td { border: 1px solid #333; padding: 0.35rem 0.55rem; }
+    .bed-table thead th { background: #111; color: #fff; }
+    .bed-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .bed-table tfoot th, .bed-table tfoot td { font-weight: 700; background: #f3f3f3; }
+    .bed-table .empty { color: #888; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="work-sheet">
+    <div class="sheet-heading">
+        <h1>Beach Beds</h1>
+        <a class="btn btn-dark btn-sm" target="_blank"
+           href="{{ url_for('cashup.beach_beds_print', start=report.start.isoformat(), end=report.end.isoformat()) }}">Print / Save PDF</a>
+    </div>
+    <p class="sheet-meta">Each bed is {{ report.rate|money }}. Beds for a day = that day's Beach Bed turnover ÷ {{ report.rate|string }}. Submitted cash-ups only.</p>
+
+    <div class="range-forms">
+        <form method="GET">
+            <label for="month">Month</label>
+            <input type="month" id="month" name="month" value="{{ month }}" required>
+            <button type="submit" class="btn btn-sm btn-dark" style="border-radius:0;">View month</button>
+        </form>
+        <form method="GET">
+            <label for="start">From</label>
+            <input type="date" id="start" name="start" value="{{ report.start.isoformat() }}" required>
+            <label for="end">To</label>
+            <input type="date" id="end" name="end" value="{{ report.end.isoformat() }}" required>
+            <button type="submit" class="btn btn-sm btn-outline-dark" style="border-radius:0;">View dates</button>
+        </form>
+    </div>
+
+    {% if not report.staff_names %}
+    <p>No staff named Beach Bed. Add a cash-up user called Beach Bed, then submit those days.</p>
+    {% else %}
+    <p class="sheet-meta">{{ report.staff_names|join(', ') }} · {{ report.start.strftime('%d %b %Y') }} – {{ report.end.strftime('%d %b %Y') }} · {{ report.counted_days }} day{{ 's' if report.counted_days != 1 else '' }} with a cash-up</p>
+    <table class="bed-table">
+        <thead>
+            <tr>
+                <th>Date</th>
+                <th class="num">Turnover</th>
+                <th class="num">Beds</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for day in report.days %}
+            <tr class="{{ '' if day.has_count else 'empty' }}">
+                <td>{{ day.date.strftime('%a %d %b %Y') }}</td>
+                <td class="num">{{ day.turnover|money }}</td>
+                <td class="num">{{ day.beds|qty }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+        <tfoot>
+            <tr>
+                <th>Total</th>
+                <th class="num">{{ report.total_turnover|money }}</th>
+                <th class="num">{{ report.total_beds|qty }}</th>
+            </tr>
+        </tfoot>
+    </table>
+    {% endif %}
+</div>
+{% endblock %}

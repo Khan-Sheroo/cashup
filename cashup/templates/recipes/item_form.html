@@ -219,7 +219,7 @@
                        value="{{ item.count_unit if item and item.count_unit else '' }}"
                        placeholder="e.g. Bot, Glass, ml">
                 <datalist id="count-unit-list">
-                    <option value="Bot"><option value="Glass"><option value="Can"><option value="Case">
+                    <option value="Bot"><option value="Gls"><option value="Glass"><option value="Can"><option value="Case">
                     <option value="ml"><option value="g"><option value="kg"><option value="each">
                 </datalist>
                 <div class="hint">How you count it on stock take. Blank = one pack.</div>
@@ -230,7 +230,7 @@
                        class="numeric-input"
                        value="{{ item.count_factor if item and item.count_factor is not none else '' }}"
                        placeholder="Defaults to pack size">
-                <div class="hint">e.g. Bot = 750, Glass = 150, ml = 1</div>
+                <div class="hint">e.g. Bot = 750, Gls = 125, ml = 1. Spirits count in ml.</div>
             </div>
         </div>
         <div class="settings-field">
@@ -344,21 +344,45 @@
     const countUnit = document.getElementById('count-unit');
     const countFactor = document.getElementById('count-factor');
     const spiritCategories = {{ spirit_categories|map('lower')|list|tojson }};
+    const wineCategories = {{ wine_categories|map('lower')|list|tojson }};
     const spiritBottleMl = {{ spirit_bottle_ml|float }};
     function applySpiritDefaults() {
         if (!spiritCategories.includes(categoryInput.value.trim().toLowerCase())) return;
-        if (unitSelect.value !== 'each' || parseFloat(packSize.value) !== 1) return;
-        unitSelect.value = 'ml';
-        packSize.value = spiritBottleMl;
-        if (!countUnit.value) countUnit.value = 'Bot';
-        if (!countFactor.value) countFactor.value = spiritBottleMl;
+        if (unitSelect.value === 'each' && parseFloat(packSize.value) === 1) {
+            unitSelect.value = 'ml';
+            packSize.value = spiritBottleMl;
+        }
+        countUnit.value = 'ml';
+        countFactor.value = 1;
+        recalc();
+    }
+    function applyWineDefaults() {
+        if (!wineCategories.includes(categoryInput.value.trim().toLowerCase())) return;
+        const name = (document.querySelector('input[name="name"]') || {}).value || '';
+        const isGlass = /\(\s*(?:1\s*)?(?:glasses|glass|glss|gls)\s*\)|\b(?:1\s*)?(?:glasses|glass|glss|gls)\b/i.test(name);
+        if (isGlass) {
+            countUnit.value = 'Gls';
+            countFactor.value = 125;
+            if (unitSelect.value === 'each' || unitSelect.value === 'portion') {
+                unitSelect.value = 'ml';
+                packSize.value = 125;
+            }
+        } else {
+            countUnit.value = 'Bot';
+            if (!countFactor.value) countFactor.value = packSize.value || 1;
+        }
         recalc();
     }
 
     packSize.addEventListener('input', recalc);
     costPrice.addEventListener('input', recalc);
     unitSelect.addEventListener('change', recalc);
-    categoryInput.addEventListener('change', applySpiritDefaults);
+    categoryInput.addEventListener('change', function () {
+        applySpiritDefaults();
+        applyWineDefaults();
+    });
+    const nameInput = document.querySelector('input[name="name"]');
+    if (nameInput) nameInput.addEventListener('change', applyWineDefaults);
     recalc();
 })();
 </script>

@@ -64,6 +64,8 @@ COUNT_UNIT_SYNONYMS = {
     'cans': 'can',
     'glass': 'glass',
     'glasses': 'glass',
+    'gls': 'glass',
+    'glss': 'glass',
     'each': 'unit',
     'unit': 'unit',
     'units': 'unit',
@@ -109,9 +111,13 @@ def quantity_in_count_units(item: CostItem, quantity: Decimal, unit: str | None)
         return quantity
     # Treat bottle/can/each as the same physical count when the catalogue
     # does not define a different pack size.
-    piece_units = {'bottle', 'can', 'unit', 'each', 'item', 'pack'}
+    piece_units = {'bottle', 'can', 'unit', 'each', 'item', 'pack', 'glass'}
     if spoken in piece_units and count_unit in piece_units:
         return quantity
+    if spoken == 'bottle' and count_unit == 'ml' and (item.unit or '') == 'ml':
+        pack = Decimal(item.pack_size or 0)
+        if pack > 0:
+            return quantity * pack
 
     conversion = _conversion_for(item, spoken)
     if conversion is not None:
