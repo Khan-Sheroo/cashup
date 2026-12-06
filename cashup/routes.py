@@ -743,6 +743,10 @@ def persist_cashup_drafts(form):
             except (ValueError, TypeError):
                 existing_cashup = None
         
+        if existing_cashup and existing_cashup.submitted:
+            cashup_ids_to_keep.append(existing_cashup.id)
+            row_ids.append({'index': i, 'id': existing_cashup.id})
+            continue
         if existing_cashup and not existing_cashup.submitted:
             existing_cashup.staff_id = staff_id
             existing_cashup.date = entry_date_obj

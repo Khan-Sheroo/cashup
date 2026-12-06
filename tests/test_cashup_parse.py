@@ -74,6 +74,14 @@ class CashupParseTests(unittest.TestCase):
 
     def test_date(self):
         self.assertEqual(parse_date('02/12/2026'), date(2026, 12, 2))
+        self.assertEqual(
+            parse_date('05/12/21', today=date(2026, 12, 6)),
+            date(2026, 12, 5),
+        )
+        self.assertEqual(
+            parse_date('2021-12-05', today=date(2026, 12, 6)),
+            date(2026, 12, 5),
+        )
 
     def test_staff_aliases(self):
         self.assertEqual(match_staff('CHILL GRILL', STAFF).id, 2)

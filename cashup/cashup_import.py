@@ -59,16 +59,34 @@ def parse_money(value) -> Decimal | None:
         return None
 
 
-def parse_date(value) -> date | None:
+def nearby_date(parsed: date, today: date | None = None) -> date:
+    """If OCR put the wrong century/year, pick the same month/day nearest today."""
+    today = today or date.today()
+    if abs((parsed - today).days) <= 120:
+        return parsed
+    candidates = [parsed]
+    for year in (today.year, today.year - 1, today.year + 1):
+        try:
+            candidates.append(parsed.replace(year=year))
+        except ValueError:
+            continue
+    return min(candidates, key=lambda day: abs((day - today).days))
+
+
+def parse_date(value, today: date | None = None) -> date | None:
     text = str(value or '').strip()
     if not text:
         return None
+    parsed = None
     for fmt in ('%Y-%m-%d', '%d/%m/%Y', '%d-%m-%Y', '%d.%m.%Y', '%d/%m/%y'):
         try:
-            return datetime.strptime(text, fmt).date()
+            parsed = datetime.strptime(text, fmt).date()
+            break
         except ValueError:
             continue
-    return None
+    if parsed is None:
+        return None
+    return nearby_date(parsed, today)
 
 
 def parse_cashup_notebook(file_storage) -> dict:

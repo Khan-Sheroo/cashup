@@ -1076,6 +1076,7 @@ document.addEventListener('DOMContentLoaded', function() {
     let autosaveTimer = null;
     let autosaveInFlight = false;
     let autosaveQueued = false;
+    let suppressAutosave = false;
 
     // Remember last worked date so returning to Cash-Up restores it
     const urlParams = new URLSearchParams(window.location.search);
@@ -1682,7 +1683,15 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
 
+    const submitCashupBtn = document.getElementById('submitCashupBtn');
+    if (submitCashupBtn) {
+        submitCashupBtn.addEventListener('click', function () {
+            suppressAutosave = true;
+        });
+    }
+
     async function autosaveNow() {
+        if (suppressAutosave) return;
         if (autosaveInFlight) {
             autosaveQueued = true;
             return;
@@ -1749,12 +1758,13 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 
     document.addEventListener('visibilitychange', function() {
-        if (document.visibilityState === 'hidden') {
+        if (document.visibilityState === 'hidden' && !suppressAutosave) {
             clearTimeout(autosaveTimer);
             autosaveNow();
         }
     });
     window.addEventListener('pagehide', function() {
+        if (suppressAutosave) return;
         clearTimeout(autosaveTimer);
         const form = document.getElementById('cashupForm');
         if (!form || !entryDate.value) return;
