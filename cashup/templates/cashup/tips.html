@@ -237,13 +237,13 @@
             <div class="sheet-value" id="weekSummaryTips">{{ week_total_tips|money }}</div>
         </div>
         <div class="summary-item">
-            <div class="label">CC Levy (5%)</div>
+            <div class="label">CC Levy (9%)</div>
             <div class="sheet-value" id="weekSummaryLevy">{{ week_total_levy|money }}</div>
         </div>
     </div>
 
     <h2>Waiter Tips</h2>
-    <!-- <p class="sheet-meta no-print" style="margin-top: -0.35rem;">Type a tip, or a sum such as =500+100. It is saved when you leave the cell or press Enter. Total tips is that person's week minus a 5% card levy.</p> -->
+    <!-- <p class="sheet-meta no-print" style="margin-top: -0.35rem;">Type a tip, or a sum such as =500+100. It is saved when you leave the cell or press Enter. Total tips is that person's week minus a 9% card levy.</p> -->
     {% if addable %}
     <div class="add-person no-print">
         <label for="addPerson">Add a person</label>
@@ -381,7 +381,7 @@ function focusNextTip(input) {
 }
 
 function levySplit(gross) {
-    const levy = Math.round(gross * 0.05 * 100) / 100;
+    const levy = Math.round(gross * 0.09 * 100) / 100;
     const net = Math.round((gross - levy) * 100) / 100;
     return { net, levy };
 }
