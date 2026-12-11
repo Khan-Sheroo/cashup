@@ -22,6 +22,11 @@ STAFF_ALIASES = {
     'beach bed': 'beach bed',
     'beach beds': 'beach bed',
     'beachbeds': 'beach bed',
+    'beach': 'beach bed',
+    'beds': 'beach bed',
+    'b bed': 'beach bed',
+    'b beds': 'beach bed',
+    'beach bd': 'beach bed',
     'restaurant': 'restaurant',
     'resto': 'restaurant',
     'restuarant': 'restaurant',
@@ -137,6 +142,8 @@ def _vision_cashup_notebook(images: list[bytes]) -> dict:
                         '"notes":""'
                         '}. '
                         'Sections are Chill Grill, Peace Bar, Beach Beds, Restaurant. '
+                        'Always return all four sections, including Beach Beds, even when a figure is 0 or N/A. '
+                        'Do not merge one section into another. '
                         'CASH €70 (980) means cash_eur=70 (980 is the SCR equivalent, not a second cash figure). '
                         'SCR 1540 is cash_scr. TOTAL CASH is cash_total_scr. '
                         'CCARD / CARD / CARD SALES is credit_card. CREDIT SALES is credit_sale. '
@@ -185,14 +192,12 @@ def _vision_cashup_notebook(images: list[bytes]) -> dict:
         notebook_date = notebook_date or str(parsed.get('date') or '').strip()
         if parsed.get('notes'):
             notes.append(str(parsed.get('notes')).strip())
-        for raw in parsed.get('outlets') or []:
-            if not isinstance(raw, dict):
-                continue
-            name = str(raw.get('name') or '').strip()
+        for raw in _outlet_records(parsed.get('outlets')):
+            name = _outlet_name(raw)
             key = normalize_name(name)
             if not key:
                 continue
-            merged_outlets.setdefault(key, raw if raw.get('name') else {**raw, 'name': name})
+            merged_outlets.setdefault(key, {**raw, 'name': name})
             dest = merged_outlets[key]
             for field in (
                 'cash_scr', 'cash_usd', 'cash_eur', 'cash_total_scr',
@@ -227,6 +232,37 @@ def _vision_cashup_notebook(images: list[bytes]) -> dict:
     }
 
 
+EXPECTED_OUTLETS = (
+    ('chill grill', 'Chill Grill'),
+    ('peace bar', 'Peace Bar'),
+    ('beach bed', 'Beach Beds'),
+    ('restaurant', 'Restaurant'),
+)
+
+
+def _outlet_name(raw: dict) -> str:
+    for field in ('name', 'outlet', 'section', 'department'):
+        value = str(raw.get(field) or '').strip()
+        if value:
+            return value
+    return ''
+
+
+def _outlet_records(outlets) -> list[dict]:
+    """Accept a list of outlet objects, or a dict keyed by outlet name."""
+    if isinstance(outlets, dict):
+        records = []
+        for key, value in outlets.items():
+            if isinstance(value, dict):
+                records.append({**value, 'name': _outlet_name(value) or str(key)})
+            else:
+                records.append({'name': str(key), 'turnover': value})
+        return records
+    if not isinstance(outlets, list):
+        return []
+    return [raw for raw in outlets if isinstance(raw, dict)]
+
+
 def match_staff(name: str, staff_rows) -> object | None:
     key = STAFF_ALIASES.get(normalize_name(name), normalize_name(name))
     if not key:
@@ -234,10 +270,26 @@ def match_staff(name: str, staff_rows) -> object | None:
     by_name = {normalize_name(staff.name): staff for staff in staff_rows}
     if key in by_name:
         return by_name[key]
+    candidates = []
     for staff_key, staff in by_name.items():
-        if key in staff_key or staff_key in key:
-            return staff
-    return None
+        if staff_key and (staff_key in key or key in staff_key):
+            candidates.append((len(staff_key), staff))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return candidates[0][1]
+
+
+def missing_outlet_labels(rows) -> list[str]:
+    """Department names that were not matched to a staff cash-up."""
+    found = set()
+    for row in rows or []:
+        if not row.get('staff_id'):
+            continue
+        name = row.get('staff_name') or row.get('outlet') or ''
+        key = STAFF_ALIASES.get(normalize_name(name), normalize_name(name))
+        found.add(key)
+    return [label for key, label in EXPECTED_OUTLETS if key not in found]
 
 
 def _money_or_zero(value) -> Decimal:

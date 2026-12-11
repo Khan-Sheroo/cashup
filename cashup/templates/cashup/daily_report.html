@@ -1,0 +1,555 @@
+{% extends "base.html" %}
+{% block title %}Daily Report — {{ day.strftime('%d %b %Y') }}{% endblock %}
+{% block extra_css %}
+<style>
+    .container { max-width: 1440px; }
+    .sheet-nav { display: flex; justify-content: space-between; gap: 0.75rem; align-items: flex-end; flex-wrap: wrap; margin-bottom: 0.75rem; }
+    .sheet-nav label { display: block; font-size: 0.72rem; letter-spacing: 0.04em; text-transform: uppercase; color: #444; margin-bottom: 0.15rem; }
+    .sheet-nav input[type="date"] { border: 1px solid #660066; padding: 0.28rem 0.4rem; }
+    .sheet-nav .btn { border-radius: 0; border-color: #660066; color: #660066; }
+    .sheet-nav .btn:hover { background: #660066; color: #fff; }
+    .xl { font-family: Calibri, "Segoe UI", sans-serif; color: #2a102a; background: #fff; border: 1px solid #c9a8d4; }
+    .xl-title { color: #660066; font-weight: 700; font-size: 1.85rem; text-align: center; padding: 0.7rem 0.5rem 0.45rem; letter-spacing: 0.01em; }
+    .xl-meta, .xl-quad, .xl-funcs, .xl-foh, .xl-info, .xl-lines { width: 100%; border-collapse: collapse; }
+    .xl-meta td { border: 1px solid #c9a8d4; padding: 0.4rem 0.55rem; font-weight: 700; color: #660066; font-size: 0.95rem; background: #fff; }
+    .xl-meta .k { white-space: nowrap; background: #f6eef9; }
+    .xl-banner { background: #660066; color: #fff; font-weight: 700; text-align: center; padding: 0.5rem 0.75rem; letter-spacing: 0.01em; font-size: 0.92rem; }
+    .xl-quad { table-layout: fixed; }
+    .xl-quad th, .xl-quad td, .xl-funcs th, .xl-funcs td, .xl-foh th, .xl-foh td, .xl-info th, .xl-info td {
+        border: 1px solid #c9a8d4; padding: 0.28rem 0.4rem; vertical-align: middle; font-size: 0.86rem;
+    }
+    .xl-quad th, .xl-funcs th, .xl-foh th, .xl-info th { background: #f0e0f6; color: #4a1248; }
+    .xl-quad td, .xl-funcs td, .xl-foh td, .xl-info td { background: #fff; }
+    .xl-quad .h, .xl-funcs .h { text-align: center; font-weight: 700; font-size: 0.95rem; padding: 0.45rem 0.3rem; background: #660066; color: #fff; }
+    .xl-quad .lab, .xl-funcs th, .xl-info th { font-weight: 700; white-space: nowrap; width: 1%; }
+    .xl-staff { border-top: 1px solid #c9a8d4; }
+    .xl-staff-row { display: grid; grid-template-columns: 10.5rem repeat(var(--n, 4), minmax(7rem, 1fr)); border-bottom: 1px solid #c9a8d4; }
+    .xl-staff-row .lab { background: #f0e0f6; color: #4a1248; font-weight: 700; padding: 0.45rem 0.55rem; border-right: 1px solid #c9a8d4; display: flex; align-items: center; }
+    .xl .xl-staff-row input { border: 0; border-right: 1px solid #c9a8d4; padding: 0.45rem 0.5rem; min-width: 0; }
+    .xl .xl-staff-row input:last-child { border-right: 0; }
+    .xl-band, .xl-band-purple, .xl-band-green, .xl-band-stock, .xl-band-void, .xl-band-disc, .xl-band-promo {
+        background: #660066; color: #fff; font-weight: 700; padding: 0.48rem 0.7rem; font-size: 1rem; margin-top: 1.15rem;
+    }
+    .xl-lead, .xl-lead-void, .xl-lead-disc, .xl-lead-promo { font-weight: 700; padding: 0.4rem 0.7rem; background: #f6eef9; color: #660066; }
+    .xl-blurb, .xl-blurb-void, .xl-blurb-disc, .xl-blurb-promo { margin: 0; padding: 0.35rem 0.7rem 0.45rem; font-weight: 600; font-size: 0.86rem; background: #f6eef9; color: #4a1248; }
+    .xl-sum, .xl-sum-void, .xl-sum-disc, .xl-sum-promo { padding: 0.4rem 0.7rem; font-weight: 700; background: #ead8f2; color: #660066; }
+    .xl-note { border-top: 1px solid #c9a8d4; }
+    .xl-note .lab { font-weight: 700; padding: 0.42rem 0.7rem; background: #660066; color: #fff; }
+    .xl-note textarea { display: block; width: 100%; min-height: 5rem; border: 0; padding: 0.55rem 0.7rem; resize: vertical; font: inherit; background: #fff; color: #2a102a; }
+    .xl-note-lilac textarea { min-height: 10rem; }
+    .xl-cash { padding: 0.5rem 0.7rem 0.65rem; background: #f6eef9; color: #4a1248; font-size: 0.86rem; }
+    .xl input, .xl select, .xl textarea { border: 0; background: transparent; width: 100%; font: inherit; color: #2a102a; padding: 0.15rem 0.2rem; }
+    .xl input:focus, .xl select:focus, .xl textarea:focus { outline: 2px solid #660066; background: #fff; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .calc { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; color: #660066; }
+    .xl-lines th, .xl-lines td { border: 1px solid #c9a8d4; padding: 0.28rem 0.4rem; vertical-align: middle; background: #fff; font-size: 0.86rem; }
+    .xl-lines thead th, .xl-stock thead th, .xl-void thead th, .xl-disc thead th, .xl-promo thead th { font-weight: 700; text-align: left; background: #660066; color: #fff; }
+    .xl-mgmt tbody td { background: #f6eef9; }
+    .xl-actions { display: flex; gap: 0.5rem; align-items: center; padding: 0.55rem; background: #fafafa; border-top: 1px solid #8a8a8a; }
+    .xl-actions .btn { border-radius: 0; background: #660066; border-color: #660066; }
+    .add-row { margin: 0.2rem 0.45rem 0.45rem; border-radius: 0; border-color: #660066; color: #660066; background: #fff; }
+    .add-row:hover { background: #660066; color: #fff; }
+    .row-remove { border-radius: 0; padding: 0.05rem 0.35rem; }
+    @media (max-width: 980px) {
+        .xl-quad, .xl-funcs, .xl-foh, .xl-info, .xl-staff { display: block; overflow-x: auto; }
+    }
+    @media print { .no-print { display: none !important; } body { background: #fff; } }
+</style>
+{% endblock %}
+{% block content %}
+<div class="sheet-nav no-print">
+    <form method="get" class="d-flex align-items-end gap-2">
+        <div>
+            <label for="jumpDate">Date</label>
+            <input type="date" id="jumpDate" name="date" value="{{ day.isoformat() }}">
+        </div>
+        <button class="btn btn-outline-dark" type="submit">Open</button>
+        <a class="btn btn-outline-dark" href="{{ url_for('cashup.daily_report', date=prev_day) }}">Previous day</a>
+        <a class="btn btn-outline-dark" href="{{ url_for('cashup.daily_report', date=next_day) }}">Next day</a>
+    </form>
+    <div class="d-flex flex-wrap gap-2">
+        <a class="btn btn-outline-dark" target="_blank" href="{{ url_for('cashup.daily_report_print', date=day.isoformat()) }}">Print</a>
+        <a class="btn btn-outline-dark" href="{{ url_for('cashup.daily_report_pdf', date=day.isoformat()) }}">PDF</a>
+        <a class="btn btn-outline-dark" href="{{ url_for('cashup.daily_report_excel', date=day.isoformat()) }}" title="Download from the 1st of the month through today">Excel</a>
+    </div>
+</div>
+
+<form method="post" id="dailyReport" action="{{ url_for('cashup.daily_report') }}">
+<input type="hidden" name="date" value="{{ day.isoformat() }}">
+<div class="xl">
+    <div class="xl-title">Lazio Blu Daily Report</div>
+    <table class="xl-meta">
+        <tr>
+            <td class="k">DAY:</td>
+            <td>{{ day.strftime('%A') }}</td>
+            <td class="k">MONTH:</td>
+            <td>{{ day.strftime('%B') }}</td>
+            <td class="k">REPORT COMPILED BY:</td>
+            <td><input id="compiled_by" name="compiled_by" list="staffNames" value="{{ report.compiled_by }}"></td>
+        </tr>
+    </table>
+    <div class="xl-banner">ENSURE ALL TOTALS ARE ENTERED IN CORRECTLY AND THE FORMULA WILL CALCULATE (DON'T FORGET FUNCTIONS!!!!)</div>
+
+    <table class="xl-quad" id="revenueTable">
+        <tr>
+            <th class="h" colspan="2">Entire Day</th>
+            <th class="h" colspan="2">Lunch Summary</th>
+            <th class="h" colspan="2">Breakfast Summary</th>
+            <th class="h" colspan="2">Function Totals</th>
+        </tr>
+        <tr>
+            <th class="lab">Total Covers:</th>
+            <td><input class="num" name="entire_covers" value="{{ report.entire.covers }}" inputmode="decimal"></td>
+            <th class="lab">No. of Pax:</th>
+            <td><input class="num" name="lunch_pax" value="{{ report.lunch.pax }}" inputmode="decimal"></td>
+            <th class="lab">No. of Pax:</th>
+            <td><input class="num" name="breakfast_pax" value="{{ report.breakfast.pax }}" inputmode="decimal"></td>
+            <th class="lab">Deposit Paid:</th>
+            <td class="calc" id="funcDeposit">{{ '%.2f'|format(calc.func_deposit|float) }}</td>
+        </tr>
+        <tr>
+            <th class="lab">Food Revenue:</th>
+            <td><input class="num" name="entire_food" value="{{ report.entire.food }}" inputmode="decimal"></td>
+            <th class="lab">Food Revenue:</th>
+            <td><input class="num" name="lunch_food" value="{{ report.lunch.food }}" inputmode="decimal"></td>
+            <th class="lab">Food Revenue:</th>
+            <td><input class="num" name="breakfast_food" value="{{ report.breakfast.food }}" inputmode="decimal"></td>
+            <th class="lab">Total Pax</th>
+            <td class="calc" id="funcPax">{{ '%.2f'|format(calc.func_pax|float) }}</td>
+        </tr>
+        <tr>
+            <th class="lab">Bev Revenue:</th>
+            <td><input class="num" name="entire_bev" value="{{ report.entire.bev }}" inputmode="decimal"></td>
+            <th class="lab">Bev Revenue:</th>
+            <td><input class="num" name="lunch_bev" value="{{ report.lunch.bev }}" inputmode="decimal"></td>
+            <th class="lab">Bev Revenue:</th>
+            <td><input class="num" name="breakfast_bev" value="{{ report.breakfast.bev }}" inputmode="decimal"></td>
+            <th class="lab">Total Bill Amount</th>
+            <td class="calc" id="funcBill">{{ '%.2f'|format(calc.func_bill|float) }}</td>
+        </tr>
+        <tr>
+            <th class="lab">Miscellaneous</th>
+            <td><input class="num" name="entire_misc" value="{{ report.entire.misc }}" inputmode="decimal"></td>
+            <th class="lab">Miscellaneous</th>
+            <td><input class="num" name="lunch_misc" value="{{ report.lunch.misc }}" inputmode="decimal"></td>
+            <th class="lab">Miscellaneous</th>
+            <td><input class="num" name="breakfast_misc" value="{{ report.breakfast.misc }}" inputmode="decimal"></td>
+            <td colspan="2"></td>
+        </tr>
+        <tr>
+            <th class="lab">Total Revenue:</th>
+            <td><input class="num" name="entire_total" value="{{ report.entire.total }}" inputmode="decimal"></td>
+            <th class="lab">Lunch Total:</th>
+            <td><input class="num" name="lunch_total" value="{{ report.lunch.total }}" inputmode="decimal"></td>
+            <th class="lab">Breakfast Total:</th>
+            <td><input class="num" name="breakfast_total" value="{{ report.breakfast.total }}" inputmode="decimal"></td>
+            <th class="lab">% of Turnover</th>
+            <td class="calc" id="funcPct">{% if calc.func_pct is not none %}{{ '%.1f'|format(calc.func_pct|float) }}%{% endif %}</td>
+        </tr>
+        <tr>
+            <th class="lab">Ave Spend / Head:</th>
+            <td class="calc" id="entireAve">{% if calc.entire_ave is not none %}{{ '%.2f'|format(calc.entire_ave|float) }}{% endif %}</td>
+            <th class="lab">Ave spend / Head:</th>
+            <td class="calc" id="lunchAve">{% if calc.lunch_ave is not none %}{{ '%.2f'|format(calc.lunch_ave|float) }}{% endif %}</td>
+            <th class="lab">Ave spend / Head:</th>
+            <td class="calc" id="breakfastAve">{% if calc.breakfast_ave is not none %}{{ '%.2f'|format(calc.breakfast_ave|float) }}{% endif %}</td>
+            <th class="lab">Functions APH</th>
+            <td class="calc" id="funcAph">{% if calc.func_aph is not none %}{{ '%.2f'|format(calc.func_aph|float) }}{% endif %}</td>
+        </tr>
+    </table>
+
+    <div class="xl-band xl-band-purple">Functions Summary</div>
+    <table class="xl-funcs">
+        <tr>
+            {% for n in range(4) %}<th class="h" colspan="2">Function {{ n + 1 }}</th>{% endfor %}
+        </tr>
+        <tr>
+            {% for func in report.functions %}
+            <th>Deposit Paid</th>
+            <td><input class="num func-deposit" name="func_deposit_{{ loop.index0 }}" value="{{ func.deposit }}" inputmode="decimal"></td>
+            {% endfor %}
+        </tr>
+        <tr>
+            {% for func in report.functions %}
+            <th>Number of Guests</th>
+            <td><input class="num func-guests" name="func_guests_{{ loop.index0 }}" value="{{ func.guests }}" inputmode="decimal"></td>
+            {% endfor %}
+        </tr>
+        <tr>
+            {% for func in report.functions %}
+            <th>Total Bill Amount</th>
+            <td><input class="num func-bill" name="func_bill_{{ loop.index0 }}" value="{{ func.bill }}" inputmode="decimal"></td>
+            {% endfor %}
+        </tr>
+        <tr>
+            {% for func in report.functions %}
+            <th>Table Number</th>
+            <td><input name="func_table_{{ loop.index0 }}" value="{{ func.table }}"></td>
+            {% endfor %}
+        </tr>
+        <tr>
+            {% for func in report.functions %}
+            <th>Contact Person</th>
+            <td><input name="func_contact_{{ loop.index0 }}" value="{{ func.contact }}"></td>
+            {% endfor %}
+        </tr>
+    </table>
+
+    <div class="xl-band xl-band-purple">FOH Staff on duty</div>
+    <div class="xl-staff">
+        {% for key, label, per_row in [
+            ('management', 'Management:', 3),
+            ('lunch_managers', 'Lunch Managers:', 3),
+            ('breakfast_managers', 'Breakfast Managers:', 3),
+            ('kitchen_pass', 'Kitchen Pass:', 2),
+            ('bar', 'Bar:', 4),
+            ('bar_backs', 'Bar Backs:', 4),
+            ('waiters', 'Waiters:', 4),
+            ('runners', 'Runners:', 4),
+            ('hostess', 'Hostess:', 2),
+        ] %}
+        {% for offset in range(0, report.staff[key]|length, per_row) %}
+        <div class="xl-staff-row" style="--n: {{ per_row }}">
+            <div class="lab">{% if offset == 0 %}{{ label }}{% endif %}</div>
+            {% for name in report.staff[key][offset:offset + per_row] %}
+            <input name="staff_{{ key }}" list="staffNames" value="{{ name }}">
+            {% endfor %}
+        </div>
+        {% endfor %}
+        {% endfor %}
+    </div>
+
+    <table class="xl-info">
+        <tr>
+            <th>Reservations (PAX):</th>
+            <th>Lunch:</th>
+            <td><input class="num" name="info_reservations_lunch" value="{{ report.info.reservations_lunch }}" inputmode="decimal"></td>
+            <th>Breakfast:</th>
+            <td><input class="num" name="info_reservations_breakfast" value="{{ report.info.reservations_breakfast }}" inputmode="decimal"></td>
+            <th>Weather:</th>
+            <td>
+                <select name="info_weather">
+                    <option value=""></option>
+                    {% if report.info.weather and report.info.weather not in weather_options %}<option selected>{{ report.info.weather }}</option>{% endif %}
+                    {% for option in weather_options %}<option {% if report.info.weather == option %}selected{% endif %}>{{ option }}</option>{% endfor %}
+                </select>
+            </td>
+            <th>Wind:</th>
+            <td>
+                <select name="info_wind">
+                    <option value=""></option>
+                    {% if report.info.wind and report.info.wind not in wind_options %}<option selected>{{ report.info.wind }}</option>{% endif %}
+                    {% for option in wind_options %}<option {% if report.info.wind == option %}selected{% endif %}>{{ option }}</option>{% endfor %}
+                </select>
+            </td>
+            <th>Temperature:</th>
+            <td>
+                <select name="info_temperature">
+                    <option value=""></option>
+                    {% if report.info.temperature and report.info.temperature not in temperature_options %}<option selected>{{ report.info.temperature }}</option>{% endif %}
+                    {% for option in temperature_options %}<option {% if report.info.temperature == option %}selected{% endif %}>{{ option }}</option>{% endfor %}
+                </select>
+            </td>
+        </tr>
+        <tr>
+            <th>Walk ins (PAX):</th>
+            <th>Lunch:</th>
+            <td><input class="num" name="info_walkins_lunch" value="{{ report.info.walkins_lunch }}" inputmode="decimal"></td>
+            <th>Breakfast:</th>
+            <td><input class="num" name="info_walkins_breakfast" value="{{ report.info.walkins_breakfast }}" inputmode="decimal"></td>
+            <th>Specials:</th>
+            <td colspan="5"><input name="info_specials" value="{{ report.info.specials }}"></td>
+        </tr>
+        <tr>
+            <th>No shows (PAX):</th>
+            <th>Lunch:</th>
+            <td><input class="num" name="info_noshows_lunch" value="{{ report.info.noshows_lunch }}" inputmode="decimal"></td>
+            <th>Breakfast:</th>
+            <td><input class="num" name="info_noshows_breakfast" value="{{ report.info.noshows_breakfast }}" inputmode="decimal"></td>
+            <td colspan="6"></td>
+        </tr>
+        <tr>
+            <th>Regulars:</th>
+            <td colspan="10"><input name="info_regulars" value="{{ report.info.regulars }}"></td>
+        </tr>
+        <tr>
+            <th>Comments:</th>
+            <td colspan="10"><input name="info_comments" value="{{ report.info.comments }}"></td>
+        </tr>
+    </table>
+
+    <div class="xl-note xl-note-lilac">
+        <div class="lab">Managers Breakfast Report</div>
+        <textarea name="note_breakfast">{{ report.notes.breakfast }}</textarea>
+    </div>
+    <div class="xl-note xl-note-lilac">
+        <div class="lab">Managers Lunch Report:</div>
+        <textarea name="note_lunch">{{ report.notes.lunch }}</textarea>
+    </div>
+    {% for key, label in [
+        ('staff', 'Staff issues'),
+        ('bag_search', 'Bag Search'),
+        ('maintenance', 'Maintenance Issues'),
+        ('garden', 'Garden issues'),
+        ('lost_found', 'Lost and Found'),
+        ('cashup', 'Cash-up Issues'),
+    ] %}
+    <div class="xl-note xl-note-green">
+        <div class="lab">{{ label }}</div>
+        <textarea name="note_{{ key }}">{{ report.notes[key] }}</textarea>
+    </div>
+    {% endfor %}
+    <div class="xl-cash">
+        Cash-up {{ cashup_day.status }} — turnover {{ cashup_day.turnover|money }}, cash {{ cashup_day.cash|money }}, card {{ cashup_day.card|money }}, credit sale {{ cashup_day.credit_sale|money }}{% if cashup_day.departments %}. {% for dept in cashup_day.departments %}{{ dept.name }} {{ dept.turnover|money }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
+    </div>
+
+    {% macro line_table(table_id, prefix, columns, rows, klass) %}
+    {% set shown = rows if rows else [{}] %}
+    <div class="table-responsive">
+        <table class="xl-lines {{ klass }}" id="{{ table_id }}">
+            <thead>
+                <tr>
+                    {% for col in columns %}<th>{{ col[1] }}</th>{% endfor %}
+                    <th class="no-print" style="width:4.2rem;"></th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in shown %}
+                <tr>
+                    {% for col in columns %}
+                    <td><input name="{{ prefix }}_{{ col[0] }}" value="{{ row.get(col[0], '') }}" class="{{ 'num' if col[2] == 'num' else '' }}" {% if col[2] == 'num' %}inputmode="decimal"{% endif %} {% if col[0] in ('employee', 'manager', 'name') %}list="staffNames"{% endif %}></td>
+                    {% endfor %}
+                    <td class="no-print"><button type="button" class="btn btn-sm btn-outline-secondary row-remove">Remove</button></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <button type="button" class="btn btn-sm add-row no-print" data-add="{{ table_id }}">Add row</button>
+    {% endmacro %}
+
+    <div class="xl-band xl-band-stock">Stock In/Out</div>
+    {{ line_table('stockTable', 'stock', [
+        ('item', 'Stock Item Name', 'text'),
+        ('units_out', 'Units Out', 'num'),
+        ('units_in', 'Units In', 'num'),
+        ('reason', 'Reason', 'text'),
+    ], report.stock, 'xl-stock') }}
+
+    <div class="xl-band xl-band-void">Voided items - itemised</div>
+    <div class="xl-lead xl-lead-void">Voided Items Report</div>
+    <p class="xl-blurb xl-blurb-void">Beverage items voided with person responsible and reason</p>
+    {{ line_table('voidBevTable', 'void_bev', [
+        ('item', 'Stock Item Name', 'text'),
+        ('value', 'Value', 'num'),
+        ('employee', 'Employee', 'text'),
+        ('manager', 'Manager', 'text'),
+        ('reason', 'Reason for Void', 'text'),
+    ], report.voids_bev, 'xl-void') }}
+    <div class="xl-sum xl-sum-void">Total Beverage Voids: <span id="voidsBev">{{ '%.2f'|format(calc.voids_bev|float) }}</span></div>
+    <p class="xl-blurb xl-blurb-void">Food items voided</p>
+    {{ line_table('voidFoodTable', 'void_food', [
+        ('item', 'Stock Item Name', 'text'),
+        ('value', 'Value', 'num'),
+        ('employee', 'Employee', 'text'),
+        ('manager', 'Manager', 'text'),
+        ('reason', 'Reason for Void', 'text'),
+    ], report.voids_food, 'xl-void') }}
+    <div class="xl-sum xl-sum-void">Total Food Voids: <span id="voidsFood">{{ '%.2f'|format(calc.voids_food|float) }}</span> · All voids <span id="voidsAll">{{ '%.2f'|format(calc.voids_all|float) }}</span></div>
+
+    <div class="xl-band xl-band-disc">Discounts given - itemised</div>
+    <div class="xl-lead xl-lead-disc">Discounts Given Report</div>
+    <p class="xl-blurb xl-blurb-disc">Beverage items discounted with name of person receiving the discount and reason</p>
+    {{ line_table('discBevTable', 'disc_bev', [
+        ('item', 'Stock Item Name', 'text'),
+        ('amount', 'Discount given', 'num'),
+        ('employee', 'Employee', 'text'),
+        ('reason', 'Reason for Discount', 'text'),
+    ], report.discounts_bev, 'xl-disc') }}
+    <div class="xl-sum xl-sum-disc">Total Beverage Discounts: <span id="discBev">{{ '%.2f'|format(calc.disc_bev|float) }}</span></div>
+    <p class="xl-blurb xl-blurb-disc">Food items discounted with name of person receiving the discount and reason</p>
+    {{ line_table('discFoodTable', 'disc_food', [
+        ('item', 'Stock Item Name', 'text'),
+        ('amount', 'Discount given', 'num'),
+        ('employee', 'Employee', 'text'),
+        ('reason', 'Reason for Discount', 'text'),
+    ], report.discounts_food, 'xl-disc') }}
+    <div class="xl-sum xl-sum-disc">Total Food Discounts: <span id="discFood">{{ '%.2f'|format(calc.disc_food|float) }}</span> · All discounts <span id="discAll">{{ '%.2f'|format(calc.disc_all|float) }}</span></div>
+
+    <div class="xl-band xl-band-promo">Promos given - itemised</div>
+    <div class="xl-lead xl-lead-promo">PROMOTIONS GIVEN REPORT</div>
+    <p class="xl-blurb xl-blurb-promo">Beverage items PROMO'D with name of person receiving PROMO and reason</p>
+    {{ line_table('promoBevTable', 'promo_bev', [
+        ('item', 'Stock Item Name', 'text'),
+        ('amount', 'Promo Amount', 'num'),
+        ('employee', 'Employee', 'text'),
+        ('reason', 'Reason for PROMO', 'text'),
+    ], report.promos_bev, 'xl-promo') }}
+    <div class="xl-sum xl-sum-promo">Total Beverage Promos: <span id="promoBev">{{ '%.2f'|format(calc.promo_bev|float) }}</span></div>
+    <p class="xl-blurb xl-blurb-promo">Food items PROMO'D with name of person receiving PROMO and reason</p>
+    {{ line_table('promoFoodTable', 'promo_food', [
+        ('item', 'Stock Item Name', 'text'),
+        ('amount', 'Promo Amount', 'num'),
+        ('employee', 'Employee', 'text'),
+        ('reason', 'Reason for PROMO', 'text'),
+    ], report.promos_food, 'xl-promo') }}
+    <div class="xl-sum xl-sum-promo">Total Food Promos: <span id="promoFood">{{ '%.2f'|format(calc.promo_food|float) }}</span></div>
+    <div class="xl-lead xl-lead-promo">Management Promo's</div>
+    {{ line_table('promoMgmtTable', 'promo_mgmt', [
+        ('item', 'Item', 'text'),
+        ('amount', 'Amount', 'num'),
+    ], report.promos_mgmt, 'xl-promo xl-mgmt') }}
+    <div class="xl-sum xl-sum-promo">Total Management Promos: <span id="promoMgmt">{{ '%.2f'|format(calc.promo_mgmt|float) }}</span> · All promos <span id="promoAll">{{ '%.2f'|format(calc.promo_all|float) }}</span></div>
+
+    <div class="xl-actions no-print">
+        <button type="submit" class="btn btn-dark">Save daily report</button>
+        <small id="saveStatus" class="text-muted">Changes save as you type.</small>
+    </div>
+</div>
+</form>
+<datalist id="staffNames">
+    {% for name in staff_names %}<option value="{{ name }}">{% endfor %}
+</datalist>
+{% endblock %}
+{% block extra_js %}
+<script>
+(function () {
+    const form = document.getElementById('dailyReport');
+    if (!form) return;
+    let timer = null;
+    let dirty = false;
+
+    function num(value) {
+        const n = parseFloat(String(value == null ? '' : value).replace(/,/g, ''));
+        return Number.isFinite(n) ? n : 0;
+    }
+    function cents(value) {
+        return Math.round(value * 100) / 100;
+    }
+    function format(value) {
+        if (value == null || Number.isNaN(value)) return '';
+        const amount = cents(value);
+        const text = Math.abs(amount).toFixed(2);
+        return (amount < 0 ? '-' : '') + text;
+    }
+    function field(name) {
+        const el = form.querySelector('[name="' + name + '"]');
+        return el ? num(el.value) : 0;
+    }
+    function setCalc(id, value) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = value == null ? '' : format(value);
+    }
+
+    function refresh() {
+        const entireTotal = field('entire_total');
+        const entireCovers = field('entire_covers');
+        const lunchPax = field('lunch_pax');
+        const lunchTotal = field('lunch_total');
+        const breakfastPax = field('breakfast_pax');
+        const breakfastTotal = field('breakfast_total');
+        setCalc('entireAve', entireCovers ? cents(entireTotal / entireCovers) : null);
+        setCalc('lunchAve', lunchPax ? cents(lunchTotal / lunchPax) : null);
+        setCalc('breakfastAve', breakfastPax ? cents(breakfastTotal / breakfastPax) : null);
+
+        let deposits = 0, guests = 0, bills = 0;
+        form.querySelectorAll('.func-deposit').forEach((el) => { deposits += num(el.value); });
+        form.querySelectorAll('.func-guests').forEach((el) => { guests += num(el.value); });
+        form.querySelectorAll('.func-bill').forEach((el) => { bills += num(el.value); });
+        setCalc('funcDeposit', cents(deposits));
+        setCalc('funcPax', cents(guests));
+        setCalc('funcBill', cents(bills));
+        setCalc('funcAph', guests ? cents(bills / guests) : null);
+        const pct = document.getElementById('funcPct');
+        if (pct) pct.textContent = entireTotal ? (bills / entireTotal * 100).toFixed(1) + '%' : '';
+
+        function sumColumn(tableId, selector) {
+            let total = 0;
+            document.querySelectorAll('#' + tableId + ' ' + selector).forEach((el) => { total += num(el.value); });
+            return cents(total);
+        }
+        const voidsBev = sumColumn('voidBevTable', 'input[name="void_bev_value"]');
+        const voidsFood = sumColumn('voidFoodTable', 'input[name="void_food_value"]');
+        setCalc('voidsBev', voidsBev);
+        setCalc('voidsFood', voidsFood);
+        setCalc('voidsAll', cents(voidsBev + voidsFood));
+        const discBev = sumColumn('discBevTable', 'input[name="disc_bev_amount"]');
+        const discFood = sumColumn('discFoodTable', 'input[name="disc_food_amount"]');
+        setCalc('discBev', discBev);
+        setCalc('discFood', discFood);
+        setCalc('discAll', cents(discBev + discFood));
+        const promoBev = sumColumn('promoBevTable', 'input[name="promo_bev_amount"]');
+        const promoFood = sumColumn('promoFoodTable', 'input[name="promo_food_amount"]');
+        const promoMgmt = sumColumn('promoMgmtTable', 'input[name="promo_mgmt_amount"]');
+        setCalc('promoBev', promoBev);
+        setCalc('promoFood', promoFood);
+        setCalc('promoMgmt', promoMgmt);
+        setCalc('promoAll', cents(promoBev + promoFood + promoMgmt));
+    }
+
+    form.addEventListener('input', function () {
+        dirty = true;
+        refresh();
+        clearTimeout(timer);
+        timer = setTimeout(saveSoon, 1200);
+    });
+    form.addEventListener('change', function () {
+        dirty = true;
+        refresh();
+        clearTimeout(timer);
+        timer = setTimeout(saveSoon, 400);
+    });
+
+    document.querySelectorAll('.add-row').forEach((button) => {
+        button.addEventListener('click', function () {
+            const table = document.getElementById(button.dataset.add);
+            const body = table.querySelector('tbody');
+            const clone = body.querySelector('tr').cloneNode(true);
+            clone.querySelectorAll('input').forEach((input) => { input.value = ''; });
+            clone.querySelectorAll('.calc').forEach((cell) => { cell.textContent = ''; cell.classList.remove('due-pos', 'due-neg'); });
+            body.appendChild(clone);
+            dirty = true;
+        });
+    });
+    form.addEventListener('click', function (event) {
+        const button = event.target.closest('.row-remove');
+        if (!button) return;
+        const row = button.closest('tr');
+        const body = row.parentElement;
+        if (body.querySelectorAll('tr').length === 1) {
+            row.querySelectorAll('input').forEach((input) => { input.value = ''; });
+        } else {
+            row.remove();
+        }
+        dirty = true;
+        refresh();
+        clearTimeout(timer);
+        timer = setTimeout(saveSoon, 400);
+    });
+
+    const status = document.getElementById('saveStatus');
+    async function saveSoon() {
+        if (!dirty) return;
+        if (status) status.textContent = 'Saving...';
+        try {
+            const response = await fetch(form.action, {
+                method: 'POST',
+                body: new FormData(form),
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            });
+            if (!response.ok) throw new Error('save failed');
+            dirty = false;
+            if (status) status.textContent = 'Saved';
+        } catch (err) {
+            if (status) status.textContent = 'Not saved — press Save';
+        }
+    }
+    window.addEventListener('pagehide', function () {
+        if (!dirty || !navigator.sendBeacon) return;
+        navigator.sendBeacon(form.action, new FormData(form));
+    });
+    refresh();
+})();
+</script>
+{% endblock %}

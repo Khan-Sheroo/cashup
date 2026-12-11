@@ -1,6 +1,6 @@
 from flask import (
     Blueprint, render_template, request, redirect, url_for, flash, jsonify,
-    current_app, send_from_directory, abort,
+    current_app, send_from_directory, send_file, abort,
 )
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
@@ -8,9 +8,21 @@ from sqlalchemy.orm import joinedload
 from cashup import db
 from cashup.models import (
     Staff, StaffDocument, StaffFolder, CashUp, CardMachineBatch, WaiterTip, AppSettings, DailySummary,
-    Referral, ReferralEstablishment,
+    DailyReport, Referral, ReferralEstablishment,
 )
-from cashup.cashup_import import assign_cashup_fields, parse_cashup_notebook
+from cashup.daily_report import (
+    TEMPERATURE_OPTIONS,
+    WEATHER_OPTIONS,
+    WIND_OPTIONS,
+    calculate_report,
+    empty_payload,
+    normalize_payload,
+    payload_from_form,
+)
+from cashup.daily_report_export import build_month_excel, build_pdf, download_name
+from cashup.cashup_import import (
+    assign_cashup_fields, missing_outlet_labels, parse_cashup_notebook,
+)
 from cashup.settings_util import (
     CURRENCIES,
     EUR_TO_SCR,
@@ -29,6 +41,7 @@ from datetime import datetime, date, timedelta
 import calendar
 import re
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
 from werkzeug.utils import secure_filename
@@ -570,12 +583,6 @@ def apply_mapped_cashup(mapped: dict) -> tuple[int, list[str]]:
         if not staff_id:
             skipped.append(row.get('outlet') or 'Unknown outlet')
             continue
-        submitted = CashUp.query.filter_by(
-            date=entry_date, staff_id=staff_id, submitted=True,
-        ).first()
-        if submitted:
-            skipped.append(f'{row.get("staff_name")} (already submitted)')
-            continue
         turnover = Decimal(row['turnover'])
         cash_scr = Decimal(row['cash_scr'])
         cash_usd = Decimal(row['cash_usd'])
@@ -588,12 +595,16 @@ def apply_mapped_cashup(mapped: dict) -> tuple[int, list[str]]:
             settings.tip_rules, credit_sale=credit_sale,
         )
         cc_commission, combined_tips = tip_outs_to_legacy(tip_outs)
-        cashup = CashUp.query.filter_by(
-            date=entry_date, staff_id=staff_id, submitted=False,
-        ).first()
+        existing_rows = CashUp.query.filter_by(
+            date=entry_date, staff_id=staff_id,
+        ).all()
+        cashup = existing_rows[0] if existing_rows else None
+        for extra in existing_rows[1:]:
+            db.session.delete(extra)
         if cashup is None:
             cashup = CashUp(staff_id=staff_id, date=entry_date, submitted=False)
             db.session.add(cashup)
+        cashup.submitted = False
         cashup.turnover = turnover
         cashup.cash_scr = cash_scr
         cashup.cash_usd = cash_usd
@@ -795,15 +806,28 @@ def persist_cashup_drafts(form):
             'saved_count': 0
         }
     
-    # Delete draft cashups for this date that were removed from the form
-    draft_cashups_to_delete = CashUp.query.filter(
-        CashUp.date == entry_date_obj,
-        CashUp.submitted.is_(False)
-    ).all()
-    
-    for draft in draft_cashups_to_delete:
-        if draft.id not in cashup_ids_to_keep:
-            db.session.delete(draft)
+    # Only delete rows this sheet knew about and the user then removed.
+    # A stale autosave from before a scan must not wipe a row it never saw.
+    known_raw = form.get('known_cashup_ids')
+    if known_raw is None:
+        removable = CashUp.query.filter(
+            CashUp.date == entry_date_obj,
+            CashUp.submitted.is_(False)
+        ).all()
+    else:
+        known_ids = set()
+        for part in str(known_raw).split(','):
+            part = part.strip()
+            if part.isdigit():
+                known_ids.add(int(part))
+        removable = CashUp.query.filter(
+            CashUp.date == entry_date_obj,
+            CashUp.id.in_(list(known_ids)),
+        ).all() if known_ids else []
+
+    for row in removable:
+        if row.id not in cashup_ids_to_keep:
+            db.session.delete(row)
 
     save_manager_note(entry_date_obj, form.get('manager_note', ''))
     
@@ -1098,6 +1122,14 @@ def upload_notebook():
         f'{entry_date.strftime("%d %b %Y")}. Check the figures, then save.',
         'success' if saved else 'warning',
     )
+    missing = missing_outlet_labels(mapped.get('rows'))
+    if missing:
+        flash(
+            'Not read from the notebook: '
+            + ', '.join(missing)
+            + '. Those cash-ups were left unchanged.',
+            'warning',
+        )
     if mapped.get('unmatched'):
         flash('No staff match for: ' + ', '.join(mapped['unmatched']), 'warning')
     if mapped.get('unknown_terminals'):
@@ -1485,6 +1517,183 @@ def waiter_slips():
     return render_template('cashup/waiter_slips.html')
 
 
+def _daily_report_date(raw):
+    try:
+        return datetime.strptime(raw or '', '%Y-%m-%d').date()
+    except ValueError:
+        return date.today() - timedelta(days=1)
+
+
+def _load_daily_payload(day):
+    row = DailyReport.query.filter_by(date=day).first()
+    if row is None or not (row.payload_json or '').strip():
+        return empty_payload()
+    try:
+        payload = normalize_payload(json.loads(row.payload_json))
+    except (TypeError, ValueError, json.JSONDecodeError):
+        payload = empty_payload()
+    if row.compiled_by and not payload.get('compiled_by'):
+        payload['compiled_by'] = row.compiled_by
+    return payload
+
+
+def _cashup_for_report(day):
+    """Submitted cash-up for the day, or the draft if nothing is submitted yet."""
+    submitted = CashUp.query.join(Staff).filter(
+        CashUp.date == day,
+        CashUp.submitted.is_(True),
+    ).order_by(Staff.name).all()
+    rows = submitted
+    status = 'Submitted'
+    if not rows:
+        rows = CashUp.query.join(Staff).filter(
+            CashUp.date == day,
+            CashUp.submitted.is_(False),
+        ).order_by(Staff.name).all()
+        status = 'Draft' if rows else 'No cash-up yet'
+    return {
+        'status': status,
+        'turnover': sum(float(row.turnover or 0) for row in rows),
+        'cash': sum(float(row.cash_total or 0) for row in rows),
+        'card': sum(float(row.credit_card_total or 0) for row in rows),
+        'credit_sale': sum(float(row.credit_sale or 0) for row in rows),
+        'departments': [
+            {'name': row.staff.name if row.staff else '', 'turnover': float(row.turnover or 0)}
+            for row in rows
+        ],
+    }
+
+
+def _money_text(amount):
+    text = f'{Decimal(amount).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP):.2f}'
+    if text.endswith('.00'):
+        return text[:-3]
+    return text
+
+
+def _set_report_turnover(day):
+    """Copy the submitted cash-up turnover into the daily report's entire-day total."""
+    rows = CashUp.query.filter_by(date=day, submitted=True).all()
+    if not rows:
+        return None
+    total = sum((Decimal(str(row.turnover or 0)) for row in rows), Decimal('0'))
+    text = _money_text(total)
+    payload = _load_daily_payload(day)
+    payload['entire']['total'] = text
+    row = DailyReport.query.filter_by(date=day).first()
+    if row is None:
+        row = DailyReport(date=day, compiled_by=payload.get('compiled_by') or '')
+        db.session.add(row)
+    row.compiled_by = (payload.get('compiled_by') or row.compiled_by or '')[:120]
+    row.payload_json = json.dumps(payload)
+    db.session.commit()
+    return text
+
+
+def _save_daily_report(day, form):
+    payload = payload_from_form(form)
+    row = DailyReport.query.filter_by(date=day).first()
+    if row is None:
+        row = DailyReport(date=day)
+        db.session.add(row)
+    row.compiled_by = payload['compiled_by'][:120]
+    row.payload_json = json.dumps(payload)
+    db.session.commit()
+    return payload
+
+
+@cashup_bp.route('/daily-report', methods=['GET', 'POST'])
+def daily_report():
+    """Management daily report for one date."""
+    if request.method == 'POST':
+        day = _daily_report_date(request.form.get('date'))
+        _save_daily_report(day, request.form)
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return jsonify({'success': True, 'date': day.isoformat()})
+        flash(f'Daily report saved for {day.strftime("%d %b %Y")}', 'success')
+        return redirect(url_for('cashup.daily_report', date=day.isoformat()))
+
+    day = _daily_report_date(request.args.get('date'))
+    payload = _load_daily_payload(day)
+    return render_template(
+        'cashup/daily_report.html',
+        day=day,
+        prev_day=(day - timedelta(days=1)).isoformat(),
+        next_day=(day + timedelta(days=1)).isoformat(),
+        report=payload,
+        calc=calculate_report(payload),
+        cashup_day=_cashup_for_report(day),
+        staff_names=[person.name for person in Staff.query.filter_by(active=True).order_by(Staff.name).all()],
+        weather_options=WEATHER_OPTIONS,
+        wind_options=WIND_OPTIONS,
+        temperature_options=TEMPERATURE_OPTIONS,
+        levy_percent=4,
+    )
+
+
+@cashup_bp.route('/daily-report/print')
+def daily_report_print():
+    day = _daily_report_date(request.args.get('date'))
+    payload = _load_daily_payload(day)
+    return render_template(
+        'cashup/daily_report_print.html',
+        day=day,
+        report=payload,
+        calc=calculate_report(payload),
+        cashup_day=_cashup_for_report(day),
+        levy_percent=4,
+    )
+
+
+def _daily_report_download(day):
+    payload = _load_daily_payload(day)
+    calc = calculate_report(payload)
+    cashup_day = _cashup_for_report(day)
+    buffer = BytesIO(build_pdf(day, payload, calc, cashup_day))
+    buffer.seek(0)
+    return send_file(
+        buffer,
+        as_attachment=True,
+        download_name=download_name(day, 'pdf'),
+        mimetype='application/pdf',
+    )
+
+
+@cashup_bp.route('/daily-report/pdf')
+def daily_report_pdf():
+    day = _daily_report_date(request.args.get('date'))
+    return _daily_report_download(day)
+
+
+@cashup_bp.route('/daily-report/excel')
+def daily_report_excel():
+    """Download from the first of the month through today."""
+    day = _daily_report_date(request.args.get('date'))
+    start = day.replace(day=1)
+    last = calendar.monthrange(day.year, day.month)[1]
+    month_end = start.replace(day=last)
+    end = min(month_end, date.today())
+    entries = []
+    current = start
+    while current <= end:
+        payload = _load_daily_payload(current)
+        entries.append((
+            current,
+            payload,
+            calculate_report(payload),
+            _cashup_for_report(current),
+        ))
+        current += timedelta(days=1)
+    buffer = BytesIO(build_month_excel(entries))
+    buffer.seek(0)
+    return send_file(
+        buffer,
+        as_attachment=True,
+        download_name=download_name(day, 'xlsx', monthly=True),
+        mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
+
+
 def _redirect_after_delete(entry_date):
     return redirect(url_for(
         'cashup.new_cashup',
@@ -1586,21 +1795,28 @@ def submit_cashup():
         return redirect(url_for('cashup.new_cashup', date=date_str))
 
     try:
-        # Overwrite any previously submitted rows for this date so print has no duplicates
+        # Replace a previous submission only for departments included this time.
+        # Beach Beds (or any other point) already submitted stays if this sheet
+        # does not have a new row for it.
+        draft_staff_ids = {cashup.staff_id for cashup in draft_cashups}
         prior_submitted = CashUp.query.filter(
             CashUp.date == entry_date,
             CashUp.submitted.is_(True)
         ).all()
         for row in prior_submitted:
-            db.session.delete(row)
+            if row.staff_id in draft_staff_ids:
+                db.session.delete(row)
 
         for cashup in draft_cashups:
             cashup.submitted = True
 
         db.session.commit()
         sync_waiter_tips_for_date(entry_date)
+        turnover_text = _set_report_turnover(entry_date)
         waiter_count = WaiterTip.query.filter_by(date=entry_date).count()
         flash(f'Successfully submitted {len(draft_cashups)} cash-up(s) to history', 'success')
+        if turnover_text is not None:
+            flash(f'Daily report total revenue set to {turnover_text}', 'success')
         if waiter_count > 0:
             flash(f'Updated tips sheet for {waiter_count} waiter(s)', 'success')
     except Exception as commit_error:

@@ -581,7 +581,7 @@
 
 {% block content %}
 <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-    <form method="POST" action="{{ url_for('cashup.upload_notebook') }}" enctype="multipart/form-data"
+    <form method="POST" id="notebookForm" action="{{ url_for('cashup.upload_notebook') }}" enctype="multipart/form-data"
           class="d-flex align-items-center gap-2">
         <input type="hidden" name="entry_date" value="{{ filter_date }}">
         <input type="file" name="notebook" accept=".pdf,image/*" required
@@ -606,6 +606,8 @@
             <label for="entry_date">Date</label>
             <input type="date" id="entry_date" name="entry_date" required value="{{ filter_date }}">
             <input type="hidden" name="sheet_date" value="{{ filter_date }}">
+            <input type="hidden" id="knownCashupIds" name="known_cashup_ids"
+                   value="{% for cashup in draft_cashups %}{{ cashup.id }}{% if not loop.last %},{% endif %}{% endfor %}">
         </div>
         <small id="autosaveStatus" class="text-muted">Changes save automatically</small>
     </div>
@@ -1077,6 +1079,24 @@ document.addEventListener('DOMContentLoaded', function() {
     let autosaveInFlight = false;
     let autosaveQueued = false;
     let suppressAutosave = false;
+    let autosaveAbort = null;
+    const knownCashupIds = new Set(
+        (document.getElementById('knownCashupIds')?.value || '')
+            .split(',')
+            .map((part) => part.trim())
+            .filter(Boolean)
+    );
+
+    function syncKnownCashupIds() {
+        const el = document.getElementById('knownCashupIds');
+        if (el) el.value = [...knownCashupIds].join(',');
+    }
+
+    function rememberCashupId(id) {
+        if (id == null || id === '') return;
+        knownCashupIds.add(String(id));
+        syncKnownCashupIds();
+    }
 
     // Remember last worked date so returning to Cash-Up restores it
     const urlParams = new URLSearchParams(window.location.search);
@@ -1680,6 +1700,7 @@ document.addEventListener('DOMContentLoaded', function() {
             }
             idInput.name = `cashup_id_${index}`;
             idInput.value = String(id);
+            rememberCashupId(id);
         });
     }
 
@@ -1687,6 +1708,13 @@ document.addEventListener('DOMContentLoaded', function() {
     if (submitCashupBtn) {
         submitCashupBtn.addEventListener('click', function () {
             suppressAutosave = true;
+        });
+    }
+    const notebookForm = document.getElementById('notebookForm');
+    if (notebookForm) {
+        notebookForm.addEventListener('submit', function () {
+            suppressAutosave = true;
+            if (autosaveAbort) autosaveAbort.abort();
         });
     }
 
@@ -1706,8 +1734,10 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         reindexRowFields();
+        syncKnownCashupIds();
         autosaveInFlight = true;
         setAutosaveStatus('Saving...');
+        autosaveAbort = new AbortController();
 
         try {
             const formData = new FormData(form);
@@ -1718,7 +1748,8 @@ document.addEventListener('DOMContentLoaded', function() {
             const response = await fetch('{{ url_for("cashup.autosave_cashup") }}', {
                 method: 'POST',
                 body: formData,
-                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                signal: autosaveAbort.signal
             });
             const data = await response.json();
             if (!response.ok || !data.success) {
@@ -1731,7 +1762,9 @@ document.addEventListener('DOMContentLoaded', function() {
                 setAutosaveStatus(`Saved at ${time}`);
             }
         } catch (err) {
-            setAutosaveStatus('Autosave failed — check connection', true);
+            if (!err || err.name !== 'AbortError') {
+                setAutosaveStatus('Autosave failed — check connection', true);
+            }
         } finally {
             autosaveInFlight = false;
             if (autosaveQueued) {
@@ -1769,6 +1802,7 @@ document.addEventListener('DOMContentLoaded', function() {
         const form = document.getElementById('cashupForm');
         if (!form || !entryDate.value) return;
         reindexRowFields();
+        syncKnownCashupIds();
         const formData = new FormData(form);
         if (sheetDate) formData.set('entry_date', sheetDate);
         document.querySelectorAll('.card-machine-input, .numeric-input').forEach((input) => {
@@ -1951,6 +1985,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
         document.querySelectorAll('.card-machine-input, .numeric-input').forEach(commitBatchInput);
         reindexRowFields();
+        syncKnownCashupIds();
         localStorage.setItem('cashupLastDate', date);
         const rows = tbody.querySelectorAll('.cashup-row');
         rows.forEach((row, index) => {

@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Daily Report {{ day.strftime('%d %b %Y') }}</title>
+    <style>
+        body { font-family: Calibri, "Segoe UI", sans-serif; color: #2a102a; margin: 12px; font-size: 11px; }
+        h1 { color: #660066; font-size: 22px; text-align: center; margin: 0 0 6px; }
+        table { width: 100%; border-collapse: collapse; margin: 0; }
+        th, td { border: 1px solid #c9a8d4; padding: 3px 5px; vertical-align: top; }
+        .meta td { color: #660066; font-weight: 700; font-size: 12px; }
+        .meta .k, .lilac th { background: #f0e0f6; }
+        .banner { background: #660066; color: #fff; font-weight: 700; text-align: center; padding: 4px 6px; margin: 0; }
+        .h { text-align: center; font-weight: 700; background: #660066; color: #fff; }
+        .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .band, .purple, .green, .stock, .void, .disc, .promo, .grey { background: #660066; color: #fff; font-weight: 700; padding: 4px 6px; margin: 10px 0 0; }
+        .lead { font-weight: 700; padding: 3px 6px; margin: 0; background: #f6eef9; color: #660066; }
+        .sum { font-weight: 700; padding: 3px 6px; margin: 0 0 6px; background: #ead8f2; color: #660066; }
+        .note { margin: 0; }
+        .note .lab, .lilac-note .lab, .green-note .lab { font-weight: 700; padding: 3px 6px; background: #660066; color: #fff; }
+        .note p { margin: 0; padding: 4px 6px; }
+        .stock-h th, .void-h th, .disc-h th, .promo-h th, .tips-h th, .waiter-h th, .vote-h th { background: #660066; color: #fff; }
+        .mgmt td { background: #f6eef9; }
+        @page { size: A4 landscape; margin: 10mm; }
+    </style>
+</head>
+<body>
+    <h1>Lazio Blu Daily Report</h1>
+    <table class="meta">
+        <tr>
+            <td>DAY:</td><td>{{ day.strftime('%A') }}</td>
+            <td>MONTH:</td><td>{{ day.strftime('%B %Y') }}</td>
+            <td>REPORT COMPILED BY:</td><td>{{ report.compiled_by }}</td>
+        </tr>
+    </table>
+    <p class="banner">ENSURE ALL TOTALS ARE ENTERED IN CORRECTLY AND THE FORMULA WILL CALCULATE (DON'T FORGET FUNCTIONS!!!!)</p>
+
+    <table class="lilac">
+        <tr>
+            <th class="h" colspan="2">Entire Day</th>
+            <th class="h" colspan="2">Lunch Summary</th>
+            <th class="h" colspan="2">Breakfast Summary</th>
+            <th class="h" colspan="2">Function Totals</th>
+        </tr>
+        <tr>
+            <th>Total Covers:</th><td class="num">{{ report.entire.covers }}</td>
+            <th>No. of Pax:</th><td class="num">{{ report.lunch.pax }}</td>
+            <th>No. of Pax:</th><td class="num">{{ report.breakfast.pax }}</td>
+            <th>Deposit Paid:</th><td class="num">{{ '%.2f'|format(calc.func_deposit|float) }}</td>
+        </tr>
+        <tr>
+            <th>Food Revenue:</th><td class="num">{{ report.entire.food }}</td>
+            <th>Food Revenue:</th><td class="num">{{ report.lunch.food }}</td>
+            <th>Food Revenue:</th><td class="num">{{ report.breakfast.food }}</td>
+            <th>Total Pax</th><td class="num">{{ '%.2f'|format(calc.func_pax|float) }}</td>
+        </tr>
+        <tr>
+            <th>Bev Revenue:</th><td class="num">{{ report.entire.bev }}</td>
+            <th>Bev Revenue:</th><td class="num">{{ report.lunch.bev }}</td>
+            <th>Bev Revenue:</th><td class="num">{{ report.breakfast.bev }}</td>
+            <th>Total Bill Amount</th><td class="num">{{ '%.2f'|format(calc.func_bill|float) }}</td>
+        </tr>
+        <tr>
+            <th>Miscellaneous</th><td class="num">{{ report.entire.misc }}</td>
+            <th>Miscellaneous</th><td class="num">{{ report.lunch.misc }}</td>
+            <th>Miscellaneous</th><td class="num">{{ report.breakfast.misc }}</td>
+            <td colspan="2"></td>
+        </tr>
+        <tr>
+            <th>Total Revenue:</th><td class="num">{{ report.entire.total }}</td>
+            <th>Lunch Total:</th><td class="num">{{ report.lunch.total }}</td>
+            <th>Breakfast Total:</th><td class="num">{{ report.breakfast.total }}</td>
+            <th>% of Turnover</th><td class="num">{% if calc.func_pct is not none %}{{ '%.1f'|format(calc.func_pct|float) }}%{% endif %}</td>
+        </tr>
+        <tr>
+            <th>Ave Spend / Head:</th><td class="num">{% if calc.entire_ave is not none %}{{ '%.2f'|format(calc.entire_ave|float) }}{% endif %}</td>
+            <th>Ave spend / Head:</th><td class="num">{% if calc.lunch_ave is not none %}{{ '%.2f'|format(calc.lunch_ave|float) }}{% endif %}</td>
+            <th>Ave spend / Head:</th><td class="num">{% if calc.breakfast_ave is not none %}{{ '%.2f'|format(calc.breakfast_ave|float) }}{% endif %}</td>
+            <th>Functions APH</th><td class="num">{% if calc.func_aph is not none %}{{ '%.2f'|format(calc.func_aph|float) }}{% endif %}</td>
+        </tr>
+    </table>
+
+    <div class="band purple">Functions Summary</div>
+    <table class="lilac">
+        <tr>{% for n in range(4) %}<th class="h" colspan="2">Function {{ n + 1 }}</th>{% endfor %}</tr>
+        <tr>{% for func in report.functions %}<th>Deposit Paid</th><td class="num">{{ func.deposit }}</td>{% endfor %}</tr>
+        <tr>{% for func in report.functions %}<th>Number of Guests</th><td class="num">{{ func.guests }}</td>{% endfor %}</tr>
+        <tr>{% for func in report.functions %}<th>Total Bill Amount</th><td class="num">{{ func.bill }}</td>{% endfor %}</tr>
+        <tr>{% for func in report.functions %}<th>Table Number</th><td>{{ func.table }}</td>{% endfor %}</tr>
+        <tr>{% for func in report.functions %}<th>Contact Person</th><td>{{ func.contact }}</td>{% endfor %}</tr>
+    </table>
+
+    <div class="band purple">FOH Staff on duty</div>
+    <table class="lilac">
+        {% for key, label in [
+            ('management', 'Management:'),
+            ('lunch_managers', 'Lunch Managers:'),
+            ('breakfast_managers', 'Breakfast Managers:'),
+            ('kitchen_pass', 'Kitchen Pass:'),
+            ('bar', 'Bar:'),
+            ('bar_backs', 'Bar Backs:'),
+            ('waiters', 'Waiters:'),
+            ('runners', 'Runners:'),
+            ('hostess', 'Hostess:'),
+        ] %}
+        <tr>
+            <th>{{ label }}</th>
+            {% for name in report.staff[key] if name %}<td>{{ name }}</td>{% endfor %}
+        </tr>
+        {% endfor %}
+    </table>
+
+    <table class="lilac">
+        <tr>
+            <th>Reservations (PAX):</th><td>Lunch {{ report.info.reservations_lunch }}</td><td>Breakfast {{ report.info.reservations_breakfast }}</td>
+            <td>Weather {{ report.info.weather }}</td><td>Wind {{ report.info.wind }}</td><td>Temperature {{ report.info.temperature }}</td>
+        </tr>
+        <tr>
+            <th>Walk ins (PAX):</th><td>Lunch {{ report.info.walkins_lunch }}</td><td>Breakfast {{ report.info.walkins_breakfast }}</td>
+            <td colspan="3">Specials {{ report.info.specials }}</td>
+        </tr>
+        <tr>
+            <th>No shows (PAX):</th><td>Lunch {{ report.info.noshows_lunch }}</td><td>Breakfast {{ report.info.noshows_breakfast }}</td>
+            <td colspan="3"></td>
+        </tr>
+        {% if report.info.regulars %}<tr><th>Regulars:</th><td colspan="5">{{ report.info.regulars }}</td></tr>{% endif %}
+        {% if report.info.comments %}<tr><th>Comments:</th><td colspan="5">{{ report.info.comments }}</td></tr>{% endif %}
+    </table>
+
+    {% for key, label, tone in [
+        ('breakfast', 'Managers Breakfast Report', 'lilac-note'),
+        ('lunch', 'Managers Lunch Report:', 'lilac-note'),
+        ('staff', 'Staff issues', 'green-note'),
+        ('bag_search', 'Bag Search', 'green-note'),
+        ('maintenance', 'Maintenance Issues', 'green-note'),
+        ('garden', 'Garden issues', 'green-note'),
+        ('lost_found', 'Lost and Found', 'green-note'),
+        ('cashup', 'Cash-up Issues', 'green-note'),
+    ] %}
+    {% if report.notes[key] %}
+    <div class="note {{ tone }}"><div class="lab">{{ label }}</div><p>{{ report.notes[key] }}</p></div>
+    {% endif %}
+    {% endfor %}
+    <p>Cash-up ({{ cashup_day.status }}): turnover {{ cashup_day.turnover|money }}, cash {{ cashup_day.cash|money }}, card {{ cashup_day.card|money }}, credit sale {{ cashup_day.credit_sale|money }}.</p>
+
+    {% macro lines(title, klass, rows, headers, fields) %}
+    {% if rows %}
+    <div class="band {{ klass }}">{{ title }}</div>
+    <table class="{{ klass }}-h">
+        <thead><tr>{% for header in headers %}<th>{{ header }}</th>{% endfor %}</tr></thead>
+        <tbody>
+            {% for row in rows %}
+            <tr>{% for field in fields %}<td{% if field in ('value', 'amount', 'units_out', 'units_in') %} class="num"{% endif %}>{{ row.get(field, '') }}</td>{% endfor %}</tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% endif %}
+    {% endmacro %}
+
+    {{ lines('Stock In/Out', 'stock', report.stock, ['Stock Item Name', 'Units Out', 'Units In', 'Reason'], ['item', 'units_out', 'units_in', 'reason']) }}
+    {{ lines('Beverage voids', 'void', report.voids_bev, ['Stock Item Name', 'Value', 'Employee', 'Manager', 'Reason for Void'], ['item', 'value', 'employee', 'manager', 'reason']) }}
+    {{ lines('Food voids', 'void', report.voids_food, ['Stock Item Name', 'Value', 'Employee', 'Manager', 'Reason for Void'], ['item', 'value', 'employee', 'manager', 'reason']) }}
+    <p class="sum">Total Beverage Voids: {{ '%.2f'|format(calc.voids_bev|float) }} · Total Food Voids: {{ '%.2f'|format(calc.voids_food|float) }}</p>
+    {{ lines('Beverage discounts', 'disc', report.discounts_bev, ['Stock Item Name', 'Discount given', 'Employee', 'Reason for Discount'], ['item', 'amount', 'employee', 'reason']) }}
+    {{ lines('Food discounts', 'disc', report.discounts_food, ['Stock Item Name', 'Discount given', 'Employee', 'Reason for Discount'], ['item', 'amount', 'employee', 'reason']) }}
+    <p class="sum">Total Beverage Discounts: {{ '%.2f'|format(calc.disc_bev|float) }} · Total Food Discounts: {{ '%.2f'|format(calc.disc_food|float) }}</p>
+    {{ lines('Beverage promos', 'promo', report.promos_bev, ['Stock Item Name', 'Promo Amount', 'Employee', 'Reason for PROMO'], ['item', 'amount', 'employee', 'reason']) }}
+    {{ lines('Food promos', 'promo', report.promos_food, ['Stock Item Name', 'Promo Amount', 'Employee', 'Reason for PROMO'], ['item', 'amount', 'employee', 'reason']) }}
+    {% if report.promos_mgmt %}
+    <div class="band promo">Management Promo's</div>
+    <table class="promo-h mgmt">
+        <thead><tr><th>Item</th><th>Amount</th></tr></thead>
+        <tbody>{% for row in report.promos_mgmt %}<tr><td>{{ row.item }}</td><td class="num">{{ row.amount }}</td></tr>{% endfor %}</tbody>
+    </table>
+    {% endif %}
+    <p class="sum">Total Management Promos: {{ '%.2f'|format(calc.promo_mgmt|float) }} · All promos {{ '%.2f'|format(calc.promo_all|float) }}</p>
+</body>
+</html>

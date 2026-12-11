@@ -188,6 +188,21 @@ class DailySummary(db.Model):
         return f'<DailySummary {self.date} - Box Office: {self.box_office_total_received}>'
 
 
+class DailyReport(db.Model):
+    """One management daily report, stored as the workbook sections for that date."""
+    __tablename__ = 'daily_report'
+
+    id = db.Column(db.Integer, primary_key=True)
+    date = db.Column(db.Date, nullable=False, unique=True)
+    compiled_by = db.Column(db.String(120), nullable=False, default='')
+    payload_json = db.Column(db.Text, nullable=False, default='{}')
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    def __repr__(self):
+        return f'<DailyReport {self.date}>'
+
+
 class WaiterTip(db.Model):
     """Waiter tips per date"""
     __tablename__ = 'waiter_tip'
